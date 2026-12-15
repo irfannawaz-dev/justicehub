@@ -560,25 +560,14 @@ function jhInitIntakeWizard() {
             const el = form.querySelector(`[name="${name}"]`);
             if (el) el.value = val;
         });
-        return data._step || 1;
+        return data;
     }
 
     function clearDraft() {
         try { sessionStorage.removeItem(DRAFT_KEY); } catch (_) {}
     }
 
-    const _adrOpts  = (typeof _adrPartners  !== 'undefined' && _adrPartners.length)  ? [..._adrPartners,  'Other'] : ['Provincial Ombudsman / Mohtasib', 'Federal Ombudsman', 'Other'];
-    const _govtOpts = (typeof _governmentPartners !== 'undefined' && _governmentPartners.length) ? [..._governmentPartners, 'Other'] : ['Other'];
-    const _ngoOpts  = (typeof _ngoPartners  !== 'undefined' && _ngoPartners.length)  ? [..._ngoPartners,  'Other'] : ['Other'];
-
-    const pathwaySpecificMap = {
-        'Legal Advice / Consultation':                  ['SLACC', 'Justice Hub Lawyer', 'NAZ Assist', 'Other'],
-        'Court Representation':                         ['Justice Hub Lawyer', 'Other'],
-        'Mediation':                                    ['Justice Hub Accredited Mediator', 'MICADR', 'Other'],
-        'ADR / Dispute Resolution Support':             _adrOpts,
-        'Government Department / Public Institution':   _govtOpts,
-        // NGO has its own dedicated dropdown (intake-pw-ngo-box)
-    };
+    const pathwaySpecificMap = new Map(Object.entries(window._pathwaySpecificOptions || {}));
 
     function getVal(name) {
         const el = form.querySelector(`[name="${name}"]`);
@@ -630,9 +619,8 @@ function jhInitIntakeWizard() {
         if (step === 5) {
             const pw = getVal('assignedPathway');
             if (!pw) return false;
-            const needsSpecific = ['Legal Advice / Consultation','Court Representation','Mediation','ADR / Dispute Resolution Support','Government Department / Public Institution'];
-            if (needsSpecific.includes(pw) && !getVal('pathwaySpecific')) return false;
-            if (pw === 'Court Representation' && getVal('pathwaySpecific') === 'Justice Hub Lawyer' && !getVal('assignedLawyer')) return false;
+            if (pathwaySpecificMap.get(pw)?.length && !getVal('pathwaySpecific')) return false;
+            if (['Court Representation', 'Representation in Court'].includes(pw) && getVal('pathwaySpecific') === 'Justice Hub Lawyer' && !getVal('assignedLawyer')) return false;
             if (pw === 'Civil Society / NGO / CSO / NPO' && !getVal('pathwayNgoName')) return false;
             if (pw === 'Other' && !getVal('pathwayOtherDetails')) return false;
             return true;
@@ -673,16 +661,21 @@ function jhInitIntakeWizard() {
     }
 
     // Pathway-specific options
-    function updatePathwaySpecificOptions() {
+    let renderedPathway;
+    function updatePathwaySpecificOptions(selected) {
         const pw  = getVal('assignedPathway');
         const sel = form.querySelector('[name="pathwaySpecific"]');
         const box = document.getElementById('intake-pathway-specific-box');
         if (!sel || !box) return;
-        const opts = pathwaySpecificMap[pw] || [];
+        renderedPathway = pw;
+        const opts = pathwaySpecificMap.get(pw) || [];
         box.style.display = opts.length ? '' : 'none';
-        const current = sel.value;
-        sel.innerHTML = '<option value="">Select...</option>' + opts.map(o => `<option value="${o}"${o === current ? ' selected' : ''}>${o}</option>`).join('');
-        updateValidationHint();
+        sel.required = opts.length > 0;
+        sel.options.length = 1;
+        for (const {value, label} of opts) {
+            sel.add(new Option(label, value, false, value === selected));
+        }
+        sel.dispatchEvent(new Event('change'));
     }
 
     // Wire up all conditional fields
@@ -698,7 +691,7 @@ function jhInitIntakeWizard() {
     toggleConditional('pathwaySpecific', 'Other', 'intake-pw-specific-other-box');
 
     // Show lawyer dropdown when pathway + specific = Justice Hub Lawyer
-    const lawyerPathways = ['Court Representation', 'Legal Advice / Consultation'];
+    const lawyerPathways = ['Court Representation', 'Representation in Court', 'Legal Advice / Consultation'];
     function updateLawyerBox() {
         const pw  = getVal('assignedPathway');
         const sp  = getVal('pathwaySpecific');
@@ -722,24 +715,22 @@ function jhInitIntakeWizard() {
         const depts = (typeof _complaintDepts !== 'undefined') ? _complaintDepts : {};
         const current = sel.value;
         let opts = [];
-        // Options with parent matching selected specific pathway
-        if (depts[sp]) {
-            opts = Object.entries(depts[sp]);
-        }
+        // Older lookup rows use the shorter name for the same department list.
+        const parent = sp === 'Provincial Ombudsman' && !depts[sp] ? 'Provincial Ombudsman / Mohtasib' : sp;
+        if (depts[parent]) opts = Object.entries(depts[parent]);
         // Also include options with no parent (__all__) — shared across all
         if (depts['__all__']) {
             opts = opts.concat(Object.entries(depts['__all__']));
         }
-        sel.innerHTML = '<option value="">Select...</option>' + opts.map(([val, label]) =>
-            `<option value="${val}"${val === current ? ' selected' : ''}>${label}</option>`
-        ).join('');
+        sel.options.length = 1;
+        for (const [value, label] of opts) {
+            sel.add(new Option(label, value, false, value === current));
+        }
         updateValidationHint();
     }
 
     const pathwaySpecificSel = form.querySelector('[name="pathwaySpecific"]');
     if (pathwaySpecificSel) pathwaySpecificSel.addEventListener('change', function() { updateLawyerBox(); updateComplaintDeptBox(); });
-
-    function updatePathwayReferralBox() {}
 
     // Show Hub Coordinator for Mediation / Govt / NGO / Other pathways
     const coordinatorPathways = ['Mediation', 'ADR / Dispute Resolution Support', 'Government Department / Public Institution', 'Civil Society / NGO / CSO / NPO', 'Other'];
@@ -763,12 +754,13 @@ function jhInitIntakeWizard() {
     }
 
     const assignedPw = form.querySelector('[name="assignedPathway"]');
-    if (assignedPw) {
-        assignedPw.addEventListener('change', () => { updatePathwaySpecificOptions(); updateLawyerBox(); updateCoordinatorBox(); updatePathwayReferralBox(); updateValidationHint(); });
-        updatePathwaySpecificOptions();
-        updateLawyerBox();
+    if (assignedPw && pathwaySpecificSel) {
+        assignedPw.addEventListener('change', () => {
+            if (assignedPw.value !== renderedPathway) updatePathwaySpecificOptions();
+            updateCoordinatorBox();
+        });
+        updatePathwaySpecificOptions(pathwaySpecificSel.dataset.selected);
         updateCoordinatorBox();
-        updatePathwayReferralBox();
     }
 
     // Re-run coordinator when hub changes (hub may change before pathway is picked)
@@ -879,21 +871,16 @@ function jhInitIntakeWizard() {
     });
 
     // Restore draft if available, then show the saved step
-    const savedStep = restoreDraft();
-    // Fire conditional toggles & pathway options after restore
-    if (savedStep) {
+    const draft = restoreDraft();
+    if (draft) {
+        // Restore dependent fields before change handlers save the draft again.
+        step = draft._step || 1;
+        updatePathwaySpecificOptions(draft.pathwaySpecific);
+        const department = form.querySelector('[name="complaintDepartment"]');
+        if (department && draft.complaintDepartment) department.value = draft.complaintDepartment;
         form.querySelectorAll('select').forEach(el => el.dispatchEvent(new Event('change', { bubbles: true })));
-        updatePathwaySpecificOptions();
-        // Re-restore pathwaySpecific after options are rebuilt
-        try {
-            const data = JSON.parse(sessionStorage.getItem(DRAFT_KEY));
-            if (data && data.pathwaySpecific) {
-                const sel = form.querySelector('[name="pathwaySpecific"]');
-                if (sel) sel.value = data.pathwaySpecific;
-            }
-        } catch (_) {}
     }
-    showStep(savedStep || 1);
+    showStep(step);
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -266,7 +266,7 @@
                 {{-- Cascading specifics — populated by jhInitIntakeWizard() --}}
                 <div id="intake-pathway-specific-box" style="display:none; margin-top: 12px;">
                     <label style="display: block; margin-bottom: 6px; font-size: 10px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3);">{{ __('intake.specific_pathway') }} <span style="color: var(--burgundy);"> *</span></label>
-                    <select name="pathwaySpecific" class="inp">
+                    <select name="pathwaySpecific" class="inp" data-selected="{{ is_string(old('pathwaySpecific')) ? old('pathwaySpecific') : '' }}">
                         <option value="">{{ __('intake.select') }}</option>
                     </select>
                     <div id="intake-pw-specific-other-box" style="display:none; margin-top: 10px;">
@@ -407,9 +407,7 @@ function jhToggleCnicValidation(unknown) {
 var _locHubDistricts = @json($hubDistricts);
 var _locData = @json($locationData);
 var _hubCoordinators = @json($hubCoordinators);
-var _governmentPartners = @json($governmentPartners->values());
-var _ngoPartners = @json($ngoPartners->values());
-var _adrPartners = @json($adrPartners->values());
+var _pathwaySpecificOptions = {{ Js::from($pathwayOptions) }};
 var _complaintDepts = @json($complaintDepts);
 
 // ── Cascade function (global, always available for onchange) ──

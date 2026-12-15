@@ -1014,6 +1014,30 @@ function jhToggleLookupEdit(id) {
     if (row) row.style.display = row.style.display === 'none' ? 'table-row' : 'none';
 }
 
+function jhLookupEscape(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[ch]);
+}
+
+function jhLookupParentField(parents, selected = '') {
+    if (!parents) {
+        return '<input type="text" name="parent_value" value="' + jhLookupEscape(selected) + '" class="inp" style="width:100%;font-size:12px;">';
+    }
+    const select = document.createElement('select');
+    select.name = 'parent_value';
+    select.className = 'inp';
+    select.style.cssText = 'width:100%;min-width:0;font-size:12px;';
+    select.add(new Option('All primary pathways', ''));
+    for (const {value, label} of parents) {
+        select.add(new Option(label, value, value === selected));
+    }
+    if (selected && !parents.some(parent => parent.value === selected)) {
+        select.add(new Option(selected + ' (unavailable)', selected, true));
+    }
+    return select.outerHTML;
+}
+
 function jhLoadLookupGroup(groupKey, linkEl) {
     // Highlight active link
     document.querySelectorAll('#lookup-group-list a').forEach(function(a) {
@@ -1033,7 +1057,7 @@ function jhLoadLookupGroup(groupKey, linkEl) {
     fetch(_lookupJsonUrl + '?group_key=' + encodeURIComponent(groupKey), { headers: { 'Accept': 'application/json' } })
         .then(function(r) { return r.json(); })
         .then(function(data) {
-            var gk = data.group_key;
+            var gk = jhLookupEscape(data.group_key);
             var opts = data.options || [];
             var html = '';
 
@@ -1050,8 +1074,8 @@ function jhLoadLookupGroup(groupKey, linkEl) {
             html += '<input type="text" name="label" required placeholder="e.g. Land Dispute" class="inp" style="width:100%;font-size:12px;"></div>';
             html += '<div><label style="font-size:10px;color:var(--ink-3);display:block;margin-bottom:4px;">Value (slug) *</label>';
             html += '<input type="text" name="value" required placeholder="e.g. land-dispute" class="inp mono" style="width:100%;font-size:12px;"></div>';
-            html += '<div><label style="font-size:10px;color:var(--ink-3);display:block;margin-bottom:4px;">Parent (optional)</label>';
-            html += '<input type="text" name="parent_value" placeholder="e.g. Legal Advice" class="inp" style="width:100%;font-size:12px;"></div>';
+            html += '<div style="min-width:0"><label style="font-size:10px;color:var(--ink-3);display:block;margin-bottom:4px;">' + (data.parents ? 'Primary pathway' : 'Parent (optional)') + '</label>';
+            html += jhLookupParentField(data.parents) + '</div>';
             html += '<button type="submit" class="btn-primary" style="padding:7px 16px;font-size:12px;white-space:nowrap;height:fit-content;">Add</button>';
             html += '</form></details></div>';
 
@@ -1070,19 +1094,21 @@ function jhLoadLookupGroup(groupKey, linkEl) {
                 html += '</tbody></table><div style="padding:20px;text-align:center;color:var(--ink-4);font-size:12px;">No options in this group yet.</div>';
             } else {
                 opts.forEach(function(o) {
+                    var label = jhLookupEscape(o.label || o.value);
+                    var value = jhLookupEscape(o.value);
                     var active = o.is_active ? true : false;
                     var statusBadge = active
                         ? '<span style="font-size:9.5px;font-weight:600;letter-spacing:0.04em;padding:2px 7px;background:rgba(74,122,92,0.14);color:var(--moss);text-transform:uppercase;">Active</span>'
                         : '<span style="font-size:9.5px;font-weight:600;letter-spacing:0.04em;padding:2px 7px;background:rgba(138,46,29,0.10);color:var(--burgundy);text-transform:uppercase;">Off</span>';
                     var parentCell = o.parent_value
-                        ? '<span class="mono" style="font-size:10.5px;color:var(--ink-4);background:var(--parchment);padding:2px 6px;border:1px solid var(--rule-2);">' + o.parent_value + '</span>'
+                        ? '<span class="mono" style="font-size:10.5px;color:var(--ink-4);background:var(--parchment);padding:2px 6px;border:1px solid var(--rule-2);">' + jhLookupEscape(o.parent_value) + '</span>'
                         : '<span style="color:var(--ink-4);font-size:11px;">&mdash;</span>';
                     var labelStyle = !active ? 'opacity:0.45;text-decoration:line-through;' : '';
 
                     html += '<tr style="border-bottom:1px solid var(--rule-2);">';
                     html += '<td style="padding:9px 12px;text-align:center;"><span class="mono" style="font-size:11.5px;color:var(--ink-3);">' + o.sort_order + '</span></td>';
-                    html += '<td style="padding:9px 12px;font-size:12.5px;color:var(--ink);' + labelStyle + '">' + o.label + '</td>';
-                    html += '<td style="padding:9px 12px;"><span class="mono" style="font-size:11px;color:var(--ink-3);">' + o.value + '</span></td>';
+                    html += '<td style="padding:9px 12px;font-size:12.5px;color:var(--ink);' + labelStyle + '">' + label + '</td>';
+                    html += '<td style="padding:9px 12px;"><span class="mono" style="font-size:11px;color:var(--ink-3);">' + value + '</span></td>';
                     html += '<td style="padding:9px 12px;">' + parentCell + '</td>';
                     html += '<td style="padding:9px 12px;text-align:center;">' + statusBadge + '</td>';
 
@@ -1113,11 +1139,11 @@ function jhLoadLookupGroup(groupKey, linkEl) {
                     html += '<div><label style="font-size:9px;color:var(--ink-3);display:block;margin-bottom:3px;">Order</label>';
                     html += '<input type="number" name="sort_order" value="' + o.sort_order + '" min="0" max="9999" required class="inp mono" style="width:100%;font-size:11px;padding:5px 6px;"></div>';
                     html += '<div><label style="font-size:9px;color:var(--ink-3);display:block;margin-bottom:3px;">Label *</label>';
-                    html += '<input type="text" name="label" value="' + (o.label || o.value) + '" required class="inp" style="width:100%;font-size:11px;padding:5px 8px;"></div>';
+                    html += '<input type="text" name="label" value="' + label + '" required class="inp" style="width:100%;font-size:11px;padding:5px 8px;"></div>';
                     html += '<div><label style="font-size:9px;color:var(--ink-3);display:block;margin-bottom:3px;">Value</label>';
-                    html += '<input type="text" value="' + o.value + '" disabled class="inp mono" style="width:100%;font-size:11px;padding:5px 8px;opacity:0.5;" title="Value cannot be changed"></div>';
+                    html += '<input type="text" value="' + value + '" disabled class="inp mono" style="width:100%;font-size:11px;padding:5px 8px;opacity:0.5;" title="Value cannot be changed"></div>';
                     html += '<div><label style="font-size:9px;color:var(--ink-3);display:block;margin-bottom:3px;">Parent</label>';
-                    html += '<input type="text" name="parent_value" value="' + (o.parent_value || '') + '" placeholder="e.g. Court Representation" class="inp" style="width:100%;font-size:11px;padding:5px 8px;"></div>';
+                    html += jhLookupParentField(data.parents, o.selected_parent ?? o.parent_value ?? '') + '</div>';
                     html += '<div style="display:flex;gap:4px;">';
                     html += '<button type="submit" class="btn-primary" style="padding:5px 12px;font-size:11px;">Save</button>';
                     html += '<button type="button" onclick="jhToggleLookupEdit(' + o.id + ')" style="padding:5px 10px;font-size:11px;background:transparent;border:1px solid var(--rule-2);cursor:pointer;color:var(--ink-3);">Cancel</button>';

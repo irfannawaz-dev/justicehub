@@ -8,9 +8,11 @@ use App\Models\Hub;
 use App\Models\ServiceEncounter;
 use App\Services\DashboardMetricsService;
 use App\Services\LasCmsSyncService;
+use App\Support\PathwayOptions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\Rule;
 
 class IntakeController extends Controller
 {
@@ -71,13 +73,9 @@ class IntakeController extends Controller
         }
         $hubCoordinators = $coordinatorQuery->pluck('name', 'hub_id'); // [hub_id => coordinator_name]
 
-        $governmentPartners = \App\Models\Partner::where('category', 'Government')
-            ->orderBy('name')->pluck('name');
+        $pathwayOptions = PathwayOptions::byPathway();
 
         $ngoPartners = \App\Models\Partner::whereIn('category', ['NGO', 'Civil Society', 'CSO', 'NPO'])
-            ->orderBy('name')->pluck('name');
-
-        $adrPartners = \App\Models\Partner::whereIn('category', ['ADR', 'Mediation', 'Legal Aid'])
             ->orderBy('name')->pluck('name');
 
         // Complaint departments grouped by parent (Provincial Ombudsman, Federal Ombudsman, etc.)
@@ -86,13 +84,16 @@ class IntakeController extends Controller
             ->orderBy('sort_order')
             ->get(['value', 'label', 'parent_value'])
             ->groupBy(fn($item) => $item->parent_value ?: '__all__')
-            ->map(fn($group) => $group->pluck('label', 'value'));
+            ->map(fn($group) => $group->mapWithKeys(fn($item) => [$item->value => $item->label ?: $item->value]));
 
-        return view('intake.create', compact('hubs', 'hubDistricts', 'locationData', 'lawyers', 'allStaff', 'defaultStaffName', 'defaultStaffDesignation', 'hubCoordinators', 'governmentPartners', 'ngoPartners', 'adrPartners', 'complaintDepts'));
+        return view('intake.create', compact('hubs', 'hubDistricts', 'locationData', 'lawyers', 'allStaff', 'defaultStaffName', 'defaultStaffDesignation', 'hubCoordinators', 'pathwayOptions', 'ngoPartners', 'complaintDepts'));
     }
 
     public function store(Request $request)
     {
+        $specifics = is_string($request->assignedPathway)
+            ? PathwayOptions::byPathway()[$request->assignedPathway] ?? []
+            : [];
         $request->validate([
             'hubLocation'       => 'required|string|exists:hubs,id',
             'staffReceiving'    => 'required|string',
@@ -118,6 +119,7 @@ class IntakeController extends Controller
             'urgencyLevel'      => 'required|string',
             'issueDescription'  => 'required|string|max:2000',
             'assignedPathway'   => 'required|string',
+            'pathwaySpecific'   => [$specifics ? 'required' : 'nullable', 'string', Rule::in(array_column($specifics, 'value'))],
         ]);
 
         // Hub-scoped users can only create cases at their own hub

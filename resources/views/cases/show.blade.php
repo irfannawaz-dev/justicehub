@@ -2839,22 +2839,11 @@ function jhTransferPathwayChange(pw) {
 function jhUpdateTransferSpecific(pw) {
     var sel = document.getElementById('jh-transfer-specific');
     if (!sel) return;
-    var map = {
-        'Legal Advice / Consultation': ['SLACC', 'Justice Hub Lawyer', 'NAZ Assist', 'Other'],
-        'Court Representation': ['Justice Hub Lawyer', 'Other'],
-        'Mediation': ['Justice Hub Accredited Mediator', 'MICADR', 'Other'],
-        'ADR / Dispute Resolution Support': ['Provincial Ombudsman / Mohtasib', 'Federal Ombudsman', 'Other'],
-        'Government Department / Public Institution': {!! json_encode(
-            \App\Models\Partner::where('category', 'Government')->pluck('name')->push('Other')->unique()->values()
-        ) !!},
-        'Civil Society / NGO / CSO / NPO': {!! json_encode(
-            \App\Models\Partner::where('category', 'NGO')->pluck('name')->push('Other')->unique()->values()
-        ) !!},
-    };
-    var opts = map[pw] || [];
-    sel.innerHTML = '<option value="">— Select —</option>' + opts.map(function(o) {
-        return '<option value="' + o + '">' + o + '</option>';
-    }).join('');
+    const map = {{ Js::from(\App\Support\PathwayOptions::byPathway(forTransfer: true)) }};
+    sel.options.length = 1;
+    for (const {value, label} of map[pw] || []) {
+        sel.add(new Option(label, value));
+    }
 }
 function jhFilterStaff(pw) {
     var sel = document.getElementById('jh-transfer-assignee');
