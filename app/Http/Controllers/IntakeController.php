@@ -6,6 +6,8 @@ use App\Mail\NewCaseIntake;
 use App\Models\CaseRecord;
 use App\Models\Hub;
 use App\Models\Lookup;
+use App\Models\Staff;
+use App\Models\User;
 use App\Models\ServiceEncounter;
 use App\Services\DashboardMetricsService;
 use App\Services\LasCmsSyncService;
@@ -41,6 +43,7 @@ class IntakeController extends Controller
         $locationData = [];
         foreach ($locationRows as $row) {
             $d  = $row->district;
+            $locationData[$d] ??= ['talukas' => [], 'ucs' => []];
             $t  = $row->taluka ?: '';
             $uc = $row->union_council ?: '';
             if ($t && !in_array($t, $locationData[$d]['talukas'] ?? [])) {
@@ -53,78 +56,116 @@ class IntakeController extends Controller
         }
 
         // Staff list for receiving-staff dropdown — scoped to hub
-        $staffQuery = \App\Models\Staff::orderBy('name');
-        if (! $user->canSeeAllHubs()) {
-            $staffQuery->where('hub_id', $user->hub_id);
-        }
-        $allStaff = $staffQuery->get(['id', 'name', 'staff_uid', 'role', 'user_id']);
+        $allStaff = $this->receivingStaff($user)->get(['id', 'name', 'staff_uid', 'role', 'user_id']);
 
         // Auto-fill from User model directly (emp_id + designation always available)
         $defaultStaffName        = $user->name;
-        $roleLabel = $user->role instanceof \App\Enums\UserRole ? $user->role->label() : (string) $user->role;
-        $defaultStaffDesignation = trim(($user->emp_id ?? '') . ' - ' . ($user->designation ?? $roleLabel), ' -');
+        $defaultStaffDesignation = $this->staffDesignation($user);
 
         // Lawyers for assignment — show ALL lawyers across all hubs (not filtered by hub)
-        $lawyers = \App\Models\User::where('role', 'lawyer')->orderBy('name')->get(['id', 'name', 'hub_id']);
+        $lawyers = $this->availableLawyers()->orderBy('name')->get(['id', 'name', 'hub_id']);
 
         // Hub Coordinators for pathway display (Mediation / Govt / NGO / Other)
-        $coordinatorQuery = \App\Models\User::where('role', 'hub-coordinator')->orderBy('name');
-        if (! $user->canSeeAllHubs()) {
-            $coordinatorQuery->where('hub_id', $user->hub_id);
-        }
-        $hubCoordinators = $coordinatorQuery->pluck('name', 'hub_id'); // [hub_id => coordinator_name]
+        $hubCoordinators = $this->coordinators($user);
 
         $pathwayOptions = PathwayOptions::byPathway();
 
-        // Keep the existing organisation dropdown and pathway_ngo_name storage.
-        $ngoPartners = $pathwayOptions[PathwayOptions::NGO] ?? [];
-        unset($pathwayOptions[PathwayOptions::NGO]);
         $complaintDepts = PathwayOptions::complaintDepartments();
 
-        return view('intake.create', compact('hubs', 'hubDistricts', 'locationData', 'lawyers', 'allStaff', 'defaultStaffName', 'defaultStaffDesignation', 'hubCoordinators', 'pathwayOptions', 'ngoPartners', 'complaintDepts'));
+        return view('intake.create', compact('hubs', 'hubDistricts', 'locationData', 'lawyers', 'allStaff', 'defaultStaffName', 'defaultStaffDesignation', 'hubCoordinators', 'pathwayOptions', 'complaintDepts'));
     }
 
     public function store(Request $request)
     {
+        $user = $request->user();
+        $staff = $this->receivingStaff($user)->get(['name', 'staff_uid', 'role']);
+        $staffNames = $staff->pluck('name')->push($user->name)->all();
+        $district = is_string($request->district) ? $request->district : '';
+        $talukas = DB::table('locations')->where('district', $district)->whereNotNull('taluka')
+            ->where('taluka', '!=', '')->distinct()->pluck('taluka')->all();
+        $tehsil = is_string($request->tehsil) ? $request->tehsil : null;
+        $councils = DB::table('locations')->where('district', $district)
+            ->where(fn ($query) => $query->where('taluka', $tehsil)->orWhereNull('taluka')->orWhere('taluka', ''))
+            ->whereNotNull('union_council')->pluck('union_council')->all();
         $pathways = PathwayOptions::byPathway();
-        $isNgo = $request->assignedPathway === PathwayOptions::NGO;
-        $options = is_string($request->assignedPathway) ? $pathways[$request->assignedPathway] ?? [] : [];
-        $specifics = $isNgo ? [] : $options;
+        $specifics = is_string($request->assignedPathway) ? $pathways[$request->assignedPathway] ?? [] : [];
+        // An intake opened before the update may still post the old NGO field.
+        if ($request->assignedPathway === PathwayOptions::NGO && !$request->filled('pathwaySpecific') && $request->filled('pathwayNgoName')) {
+            $request->merge(['pathwaySpecific' => $request->input('pathwayNgoName')]);
+        }
         $departments = is_string($request->pathwaySpecific) ? PathwayOptions::departmentsFor($request->pathwaySpecific) : [];
+        $needsLawyer = in_array($request->assignedPathway, CaseRecord::COURT_PATHWAYS, true)
+            && $request->pathwaySpecific === 'Justice Hub Lawyer';
+        $showLawyer = $needsLawyer || ($request->assignedPathway === 'Legal Advice / Consultation' && $request->pathwaySpecific === 'Justice Hub Lawyer');
         $request->validate([
-            'hubLocation'       => 'required|string|exists:hubs,id',
-            'staffReceiving'    => 'required|string',
+            'hubLocation'       => ['required', 'string', Rule::exists('hubs', 'id')->where('is_active', true)],
+            'staffReceiving'    => ['required', 'string', Rule::in($staffNames)],
             'consent'           => ['required', 'string', Lookup::activeRule('intake.consent')],
-            'heardAboutUs'      => 'required|string',
+            'noConsentReason'   => [Rule::requiredIf($request->consent === Lookup::CONSENT_NO), 'nullable', 'string', 'max:2000'],
+            'heardAboutUs'      => ['required', 'string', Lookup::activeRule('intake.referral_source')],
+            'govtReferralDept'  => ['exclude_unless:heardAboutUs,Government Department', 'nullable', 'string', Lookup::activeRule('intake.govt_referral')],
+            'ngoReferralOrg'    => ['exclude_unless:heardAboutUs,NGO / CSO / NPO', 'nullable', 'string', Lookup::activeRule('intake.ngo_referral')],
+            'paralegalName'     => 'exclude_unless:heardAboutUs,Paralegal|required|string|max:255',
+            'heardAboutUsOther' => 'exclude_unless:heardAboutUs,Other - please specify|required|string|max:255',
             'referralType'      => 'nullable|in:Incoming,Outgoing',
             'referralContactPerson' => 'nullable|string|max:255',
             'fullName'          => 'required|string|max:255',
             'fatherHusbandName' => 'required|string|max:255',
-            'gender'            => 'required|string',
+            'gender'            => ['required', 'string', Lookup::activeRule('intake.gender')],
+            'genderOther'       => 'exclude_unless:gender,Other|nullable|string|max:255',
             'age'               => 'required|integer|min:0|max:120',
-            'maritalStatus'     => 'required|string',
-            'religion'          => 'required|string',
-            'educationLevel'    => 'required|string',
-            'monthlyIncome'     => 'required|string',
-            'disabilityStatus'  => 'required|string',
-            'contactUnknownChk' => 'nullable',
-            'primaryContact'    => $request->has('contactUnknownChk') ? 'nullable|string|max:20' : ['required', 'digits:11'],
-            'tehsil'            => 'required|string',
-            'district'          => 'required|string',
-            'preferredLanguage' => 'required|string',
-            'category'          => 'required|string',
-            'urgencyLevel'      => 'required|string',
+            'maritalStatus'     => ['required', 'string', Lookup::activeRule('intake.marital_status')],
+            'religion'          => ['required', 'string', Lookup::activeRule('intake.religion')],
+            'educationLevel'    => ['required', 'string', Lookup::activeRule('intake.education_level')],
+            'monthlyIncome'     => ['required', 'string', Lookup::activeRule('intake.income_bracket')],
+            'disabilityStatus'  => ['required', 'string', Lookup::activeRule('intake.disability_status')],
+            'cnicUnknownChk'    => 'sometimes|accepted',
+            'contactUnknownChk' => 'sometimes|accepted',
+            'cnic'              => $request->boolean('cnicUnknownChk') ? 'prohibited' : 'nullable|string|digits:13',
+            'primaryContact'    => $request->boolean('contactUnknownChk') ? 'prohibited' : 'required|string|digits:11',
+            'alternativeContact' => 'nullable|string|digits:11',
+            'tehsil'            => [$talukas ? 'required' : 'nullable', 'string', Rule::in($talukas)],
+            'district'          => 'required|string|exists:locations,district',
+            'unionCouncil'      => ['nullable', 'string', Rule::in($councils)],
+            'preferredLanguage' => ['required', 'string', Lookup::activeRule('intake.preferred_language')],
+            'preferredLanguageOther' => 'exclude_unless:preferredLanguage,Other|nullable|string|max:255',
+            'category'          => ['required', 'string', Lookup::activeRule('case.primary_issue')],
+            'urgencyLevel'      => ['required', 'string', Lookup::activeRule('case.urgency'), Rule::enum(\App\Enums\UrgencyLevel::class)],
             'issueDescription'  => 'required|string|max:2000',
             'assignedPathway'   => ['required', 'string', Rule::in(array_keys($pathways))],
-            'pathwayNgoName'    => $isNgo ? [$options ? 'required' : 'nullable', 'string', Rule::in(array_column($options, 'value'))] : 'exclude',
-            'complaintDepartment' => $departments ? ['required', 'string', Rule::in(array_keys($departments))] : 'exclude',
             'pathwaySpecific'   => [$specifics ? 'required' : 'nullable', 'string', Rule::in(array_column($specifics, 'value'))],
+            'pathwaySpecificOther' => 'exclude_unless:pathwaySpecific,Other|nullable|string|max:255',
+            'complaintDepartment' => $departments ? ['required', 'string', Rule::in(array_keys($departments))] : 'exclude',
+            'assignedLawyer' => $showLawyer ? [$needsLawyer ? 'required' : 'nullable', 'integer', Rule::in($this->availableLawyers()->pluck('id'))] : 'exclude',
+            'pathwayOtherDetails' => 'exclude_unless:assignedPathway,Other|required|string|max:2000',
         ]);
 
         // Hub-scoped users can only create cases at their own hub
         $hubId = auth()->user()->canSeeAllHubs()
             ? $request->hubLocation
             : auth()->user()->hub_id;
+        $receiver = $staff->firstWhere('name', '===', $request->staffReceiving);
+        $request->merge([
+            'assignedCoordinator' => $this->coordinators($user)->get($hubId),
+            'staffDesignation' => $request->staffReceiving === $user->name || !$receiver
+                ? $this->staffDesignation($user)
+                : trim($receiver->staff_uid . ' - ' . $receiver->role, ' -'),
+        ]);
+
+        $details = match ($request->heardAboutUs) {
+            'Government Department' => ['govt_referral_dept' => $request->govtReferralDept],
+            'NGO / CSO / NPO' => ['ngo_referral_org' => $request->ngoReferralOrg],
+            'Paralegal' => ['paralegal_name' => $request->paralegalName],
+            'Other - please specify' => ['referral_source_other' => $request->heardAboutUsOther],
+            default => [],
+        };
+        if ($request->preferredLanguage === 'Other') {
+            $details['language_other'] = $request->preferredLanguageOther;
+        }
+        if ($showLawyer && $request->filled('assignedLawyer')) {
+            $details['intake_lawyer_id'] = (int) $request->assignedLawyer;
+        }
+        $details = array_filter($details, fn ($value) => filled($value));
 
         // Generate case UID — LAS-{District}-{per_hub_sequence}
         $hub = \App\Models\Hub::find($hubId);
@@ -152,7 +193,7 @@ class IntakeController extends Controller
         while ($case === null && $attempt < 10) {
             $attempt++;
             try {
-                $case = DB::transaction(function () use ($request, $caseUid, $caseRef, $encounterId, $hubId) {
+                $case = DB::transaction(function () use ($request, $caseUid, $caseRef, $encounterId, $hubId, $departments, $details) {
                     $case = CaseRecord::create([
                 'case_uid'           => $caseUid,
                 'case_ref'           => $caseRef,
@@ -161,16 +202,16 @@ class IntakeController extends Controller
                 'name'               => $request->fullName,
                 'father_husband_name'=> $request->fatherHusbandName,
                 'gender'             => $request->gender,
-                'gender_other'       => $request->genderOther,
+                'gender_other'       => $request->gender === 'Other' ? $request->genderOther : null,
                 'age'                => $request->age,
-                'cnic'               => $request->cnic,
+                'cnic'               => $request->boolean('cnicUnknownChk') ? null : $request->cnic,
                 'marital_status'     => $request->maritalStatus,
                 'religion'           => $request->religion,
                 'education_level'    => $request->educationLevel,
                 'occupation'         => $request->occupation,
                 'income_bracket'     => $request->monthlyIncome,
                 'disability_status'  => $request->disabilityStatus,
-                'primary_contact'    => $request->primaryContact,
+                'primary_contact'    => $request->boolean('contactUnknownChk') ? null : $request->primaryContact,
                 'alternative_contact'=> $request->alternativeContact,
                 'full_address'       => $request->fullAddress,
                 'union_council'      => $request->unionCouncil,
@@ -182,10 +223,11 @@ class IntakeController extends Controller
                 'mode'               => 'Walk-in',
                 'source'             => 'Self',
                 'referral_source'         => $request->heardAboutUs,
+                'meta'               => $details ?: null,
                 'referral_type'           => $request->referralType,
                 'referral_contact_person' => $request->referralContactPerson,
                 'consent'            => $request->consent === Lookup::CONSENT_YES,
-                'no_consent_reason'  => $request->noConsentReason,
+                'no_consent_reason'  => $request->consent === Lookup::CONSENT_NO ? $request->noConsentReason : null,
                 'returning_client'   => $request->repeatClient === 'Repeat',
                 'staff_receiving'    => $request->staffReceiving,
                 'staff_designation'  => $request->staffDesignation,
@@ -197,11 +239,11 @@ class IntakeController extends Controller
                 'sla_met'            => true,
                 'assigned_pathway'   => $request->assignedPathway,
                 'pathway_specific'   => $request->pathwaySpecific,
-                'pathway_specific_other' => $request->pathwaySpecificOther,
-                'pathway_govt_dept'  => $request->pathwayGovernmentDept,
-                'pathway_ngo_name'   => $request->assignedPathway === PathwayOptions::NGO ? $request->pathwayNgoName : null,
-                'pathway_other_details' => $request->pathwayOtherDetails,
-                'complaint_department' => $request->complaintDepartment,
+                'pathway_specific_other' => $request->pathwaySpecific === 'Other' ? $request->pathwaySpecificOther : null,
+                'pathway_govt_dept'  => $request->assignedPathway === PathwayOptions::GOVERNMENT ? $request->pathwaySpecific : null,
+                'pathway_ngo_name'   => $request->assignedPathway === PathwayOptions::NGO ? $request->pathwaySpecific : null,
+                'pathway_other_details' => $request->assignedPathway === 'Other' ? $request->pathwayOtherDetails : null,
+                'complaint_department' => $departments ? $request->complaintDepartment : null,
                 'is_gbv'             => str_contains(strtolower($request->category ?? ''), 'gbv'),
                 'is_child'           => is_numeric($request->age) && (int)$request->age < 18,
                 'is_minority'        => !empty($request->religion) && $request->religion !== 'Muslim',
@@ -340,6 +382,32 @@ class IntakeController extends Controller
             $redirect->with('warning', "Notification email could not be sent. Admins have been alerted.");
         }
         return $redirect;
+    }
+
+    private function availableLawyers(): \Illuminate\Database\Eloquent\Builder
+    {
+        return User::where('role', 'lawyer')->where('is_active', true)->where('is_ghost', false);
+    }
+
+    private function staffDesignation(User $user): string
+    {
+        $role = $user->role instanceof \App\Enums\UserRole ? $user->role->label() : (string) $user->role;
+        return trim(($user->emp_id ?? '') . ' - ' . ($user->designation ?? $role), ' -');
+    }
+
+    private function receivingStaff(User $user): \Illuminate\Database\Eloquent\Builder
+    {
+        return Staff::active()
+            ->when(!$user->canSeeAllHubs(), fn ($query) => $query->where('hub_id', $user->hub_id))
+            ->when($user->isLawyer() || $user->isCourtClerk(), fn ($query) => $query->where('user_id', $user->id))
+            ->orderBy('name');
+    }
+
+    private function coordinators(User $user): \Illuminate\Support\Collection
+    {
+        return User::where('role', 'hub-coordinator')->where('is_active', true)
+            ->when(!$user->canSeeAllHubs(), fn ($query) => $query->where('hub_id', $user->hub_id))
+            ->orderBy('name')->orderBy('id')->pluck('name', 'hub_id');
     }
 
     private function resolveAssignedTo(\Illuminate\Http\Request $request): string

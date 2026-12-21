@@ -21,7 +21,7 @@ enum UrgencyLevel: string
             self::Immediate => 'var(--burgundy)',
             self::High     => 'var(--ochre)',
             self::Medium   => 'var(--forest)',
-            self::Low      => 'var(--ink-3)',
+            self::Low, self::Standard => 'var(--ink-3)',
         };
     }
 
@@ -31,7 +31,7 @@ enum UrgencyLevel: string
             self::Immediate => 4,
             self::High     => 24,
             self::Medium   => 72,
-            self::Low      => 168,
+            self::Low, self::Standard => 168,
         };
     }
 
@@ -41,7 +41,7 @@ enum UrgencyLevel: string
             self::Immediate => 'burgundy',
             self::High     => 'ochre',
             self::Medium   => 'forest',
-            self::Low      => 'muted',
+            self::Low, self::Standard => 'muted',
         };
     }
 }

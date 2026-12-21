@@ -24,9 +24,8 @@ class PathwayOptions
         };
     }
 
-    // Keep the named forTransfer argument used by the existing case view.
     /** @return array<string, list<array{value: string, label: string}>> */
-    public static function byPathway(bool $forTransfer = false): array
+    public static function byPathway(): array
     {
         $rows = Lookup::where('group_key', 'intake.pathway_specific')
             ->where('is_active', true)

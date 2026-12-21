@@ -107,6 +107,12 @@ class CasesExport implements FromQuery, ShouldAutoSize, WithColumnFormatting, Wi
         'Latest Referral Tracking Number',
         'Created At',
         'Updated At',
+        'Government Referral Department',
+        'NGO Referral Organisation',
+        'Referral Source Other',
+        'Paralegal Name',
+        'Preferred Language Other',
+        'Intake Lawyer ID',
     ];
 
     public function __construct(private array $filters = []) {}
@@ -313,6 +319,12 @@ class CasesExport implements FromQuery, ShouldAutoSize, WithColumnFormatting, Wi
             $ref?->tracking_number,
             $this->dateTimeValue($case->created_at),
             $this->dateTimeValue($case->updated_at),
+            data_get($case->meta, 'govt_referral_dept'),
+            data_get($case->meta, 'ngo_referral_org'),
+            data_get($case->meta, 'referral_source_other'),
+            data_get($case->meta, 'paralegal_name'),
+            data_get($case->meta, 'language_other'),
+            data_get($case->meta, 'intake_lawyer_id'),
         ];
 
         return array_map([$this, 'escapeFormula'], $row);

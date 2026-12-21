@@ -4,6 +4,7 @@
     gap: 8px;
 }
 .settings-shortcuts { flex-wrap: wrap; margin-top: 14px; gap: 8px 20px; font-size: 13px; }
+.jh-settings { min-width: 0; }
 #jh-lookup-manager { container: lookups / inline-size; scroll-margin-top: 16px; }
 #jh-lookup-manager [hidden] { display: none !important; }
 .lookup-layout {
@@ -27,6 +28,7 @@
 .lookup-groups { min-width: 0; overflow: hidden; }
 .lookup-groups .lookup-tools, .lookup-count { padding: 10px; }
 .lookup-groups .lookup-tools button { flex: none; white-space: nowrap; }
+.jh-settings :is(p, .settings-shortcuts) { font-family: system-ui, sans-serif; }
 .lookup-count { font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--rule); }
 #lookup-group-list { overflow-y: auto; max-height: min(64vh, 620px); }
 .lookup-step { padding: 7px 12px; background: var(--parchment-2); color: var(--ink-3); font-size: 11px; font-weight: 600; }
@@ -106,4 +108,17 @@
     .lookup-actions button[title] { width: 40px; height: 38px; }
     #lookup-edit td { padding: 2px; }
     .lookup-form { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 760px) {
+    .jh-settings { padding: 18px 14px !important; }
+    .jh-settings .settings-columns { grid-template-columns: minmax(0,1fr) !important; }
+    .jh-settings .settings-columns > * { min-width: 0; }
+    .jh-settings .settings-table { overflow-x: auto !important; }
+    .jh-settings .settings-table table { min-width: 720px; }
+    .jh-settings > div:not(#jh-lookup-manager) { max-width: 100% !important; overflow-x: auto; }
+    .jh-app:has(.jh-settings) #jh-sidebar:not(.jh-sidebar-collapsed) {
+        position: fixed; top: 56px; bottom: 0; left: 0; z-index: 50;
+    }
+    .jh-app:has(.jh-settings) header { padding: 0 10px !important; gap: 8px !important; }
+    .jh-app:has(.jh-settings) header :is([data-jh-search], .label-cap) { display: none; }
 }

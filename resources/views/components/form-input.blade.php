@@ -11,6 +11,7 @@
 
 @php
     $inputValue = old($name, $value);
+    if (is_array($inputValue)) $inputValue = '';
 @endphp
 
 <div>

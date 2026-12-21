@@ -120,9 +120,9 @@ class CaseRecord extends Model
                     $case->meta = $meta;
                 }
             }
-            if ($case->isDirty('cnic') && $case->cnic) {
-                $normalized = preg_replace('/\D/', '', $case->cnic);
-                $case->cnic_hash = hash('sha256', $normalized);
+            if ($case->isDirty('cnic')) {
+                $normalized = \App\Support\LasCmsIdentity::normalizeCnic($case->cnic);
+                $case->cnic_hash = $normalized === '' ? null : hash('sha256', $normalized);
             }
         });
     }

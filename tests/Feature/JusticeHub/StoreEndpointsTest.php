@@ -12,6 +12,8 @@ use App\Support\PathwayOptions;
 use Database\Seeders\IndicatorSeeder;
 use Database\Seeders\LookupSeeder;
 use Database\Seeders\TrainingSeeder;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
 /**
@@ -25,6 +27,7 @@ class StoreEndpointsTest extends TestCase
     {
         parent::setUp();
         $this->seed(LookupSeeder::class);
+        \DB::table('locations')->insert(['province' => 'Sindh', 'district' => 'Hyderabad', 'taluka' => 'Hyderabad']);
         $this->seed(TrainingSeeder::class);
         $this->seed(IndicatorSeeder::class);
         $this->asHead();
@@ -56,11 +59,11 @@ class StoreEndpointsTest extends TestCase
         $this->patch(route('lookups.option.update', $option), [
             'label' => 'Renamed desk', 'parent_value' => $parent, 'sort_order' => 2,
         ])->assertSessionHasNoErrors();
-        $this->get(route('intake.create'))->assertOk()->assertSee('>Renamed desk</option>', false)->assertDontSee('>Retired desk</option>', false);
+        $this->get(route('intake.create'))->assertOk()->assertViewHas('pathwayOptions', fn ($lists) => in_array('Renamed desk', array_column($lists[$parent], 'label'), true))->assertDontSee('Retired desk');
         $this->post(route('lookups.option.toggle', $option))->assertSessionHasNoErrors();
-        $this->get(route('intake.create'))->assertOk()->assertDontSee('>Renamed desk</option>', false);
+        $this->get(route('intake.create'))->assertOk()->assertViewHas('pathwayOptions', fn ($lists) => !in_array('Renamed desk', array_column($lists[$parent], 'label'), true));
         $this->post(route('lookups.option.toggle', $option))->assertSessionHasNoErrors();
-        $this->get(route('intake.create'))->assertSee('>Renamed desk</option>', false);
+        $this->get(route('intake.create'))->assertViewHas('pathwayOptions', fn ($lists) => in_array('Renamed desk', array_column($lists[$parent], 'label'), true));
         $this->delete(route('lookups.option.destroy', $option))->assertSessionHasNoErrors();
         $this->assertNotContains('Test desk', array_column(PathwayOptions::byPathway()[$parent], 'value'));
         $this->assertDatabaseHas('partners', ['id' => 'P-QA-1', 'name' => 'Test desk']);
@@ -83,15 +86,113 @@ class StoreEndpointsTest extends TestCase
 
     public function test_intake_creates_case_record(): void
     {
-        \Illuminate\Support\Facades\Http::fake();
-        \Illuminate\Support\Facades\Mail::fake();
-        \Illuminate\Support\Facades\Notification::fake();
+        Mail::fake();
+        Notification::fake();
         $hub = Hub::first();
 
         $this->post(route('intake.store'), $this->validIntakeData($hub->id))
             ->assertRedirect();
 
         $this->assertDatabaseHas('cases', ['name' => 'Fatima Bibi', 'hub_id' => $hub->id]);
+    }
+
+    public function test_specific_pathways_follow_settings_and_save_the_value_without_reassigning(): void
+    {
+        Mail::fake();
+        Notification::fake();
+        $primary = 'Legal Advice / Consultation';
+        $group = 'intake.pathway_specific';
+        $this->get(route('intake.create'))->assertOk();
+        $legacy = Lookup::create([
+            'group_key' => $group,
+            'value' => 'Justice Hub Coordinator',
+            'label' => 'Legal Advice',
+            'parent_value' => 'Legal Advise / Consultation',
+            'sort_order' => 11,
+        ]);
+        $this->getJson(route('lookups.options.json', ['group_key' => $group]))
+            ->assertOk()->assertJsonFragment(['selected_parent' => $primary]);
+        $this->post(route('lookups.option.store'), [
+            'group_key' => $group,
+            'label' => 'Justicehub Coordinator',
+            'value' => 'Justicehub Coordinator',
+            'parent_value' => $primary,
+        ])->assertSessionHasNoErrors();
+
+        $page = $this->get(route('intake.create'))->assertOk()->assertSee('Justicehub Coordinator');
+        $options = $page->viewData('pathwayOptions');
+        $this->assertSame(['SLACC', 'Justice Hub Lawyer', 'NAZ Assist', 'Other', 'Legal Advice', 'Justicehub Coordinator'],
+            array_column($options[$primary], 'label'));
+        $this->assertNotContains('Justice Hub Coordinator', array_column($options['Mediation'], 'value'));
+
+        $input = array_merge($this->validIntakeData(Hub::firstOrFail()->id), [
+            'assignedPathway' => $primary,
+            'pathwaySpecific' => 'Justice Hub Coordinator',
+            'assignedCoordinator' => 'Another staff member',
+        ]);
+        $this->post(route('intake.store'), $input)->assertSessionHasNoErrors()->assertRedirect(route('cases.index'));
+        $this->assertDatabaseHas('cases', [
+            'pathway_specific' => 'Justice Hub Coordinator',
+            'assigned_to' => $input['staffReceiving'],
+        ]);
+        $this->post(route('intake.store'), array_merge($input, ['assignedPathway' => 'Mediation']))
+            ->assertSessionHasErrors('pathwaySpecific');
+
+        $this->post(route('lookups.option.toggle', $legacy))->assertRedirect();
+        $this->assertNotContains('Justice Hub Coordinator', array_column(
+            $this->get(route('intake.create'))->viewData('pathwayOptions')[$primary], 'value'
+        ));
+        $this->post(route('intake.store'), $input)->assertSessionHasErrors('pathwaySpecific');
+        $this->assertDatabaseCount('cases', 1);
+    }
+
+    public function test_custom_pathways_support_reused_values_parent_changes_and_partners(): void
+    {
+        $group = 'intake.pathway_specific';
+        $this->post(route('lookups.option.store'), [
+            'group_key' => 'intake.assigned_pathway',
+            'label' => 'New primary',
+            'value' => 'new-primary',
+        ])->assertSessionHasNoErrors();
+        $option = [
+            'group_key' => $group,
+            'parent_value' => 'new-primary',
+            'label' => 'A & B "Services"',
+            'value' => 'SLACC',
+        ];
+        $this->post(route('lookups.option.store'), $option)->assertSessionHasNoErrors();
+        $this->post(route('lookups.option.store'), $option)->assertSessionHasErrors('value');
+        $this->post(route('lookups.option.store'), array_merge($option, ['parent_value' => 'Missing']))
+            ->assertSessionHasErrors('parent_value');
+        $row = Lookup::where('group_key', $group)->where('parent_value', 'new-primary')->firstOrFail();
+        $options = $this->get(route('intake.create'))->assertOk()->viewData('pathwayOptions');
+        $this->assertSame([['value' => 'SLACC', 'label' => $option['label']]], $options['new-primary']);
+
+        $this->patch(route('lookups.option.update', $row), [
+            'label' => 'Updated referral',
+            'parent_value' => 'Mediation',
+            'sort_order' => 0,
+        ])->assertSessionHasNoErrors();
+        Partner::create(['id' => 'P-123', 'name' => 'ADR partner', 'category' => 'ADR']);
+        Partner::create(['id' => 'P-124', 'name' => 'Govt partner', 'category' => 'Government']);
+        $options = $this->get(route('intake.create'))->assertOk()->viewData('pathwayOptions');
+        $this->assertSame([], $options['new-primary']);
+        $this->assertSame('Updated referral', $options['Mediation'][0]['label']);
+        $this->assertNotContains('ADR partner', array_column($options['ADR / Dispute Resolution Support'], 'value'));
+        $this->assertNotContains('Govt partner', array_column($options['Government Department / Public Institution'], 'value'));
+        $this->delete(route('lookups.option.destroy', $row))->assertRedirect();
+        $options = $this->get(route('intake.create'))->assertOk()->viewData('pathwayOptions');
+        $this->assertNotContains('SLACC', array_column($options['Mediation'], 'value'));
+
+        $this->post(route('lookups.option.store'), [
+            'group_key' => $group,
+            'label' => 'General assistance',
+            'value' => 'general',
+        ])->assertSessionHasNoErrors();
+        $options = $this->get(route('intake.create'))->assertOk()->viewData('pathwayOptions');
+        foreach ($options as $specifics) {
+            $this->assertContains('general', array_column($specifics, 'value'));
+        }
     }
 
     // ─── Outreach ────────────────────────────────────────────────
@@ -276,26 +377,19 @@ class StoreEndpointsTest extends TestCase
     public function test_lookup_option_store_adds_to_group(): void
     {
         $this->post(route('lookups.option.store'), [
-            'group_key' => 'intake.preferred_language',
-            'value'     => 'French',
-            'label'     => 'French',
+            'group_key' => 'case.urgency',
+            'value'     => 'Standard',
+            'label'     => 'Standard',
         ])->assertRedirect();
 
+        $this->assertSame(168, \App\Enums\UrgencyLevel::Standard->slaHours());
+        $this->assertSame('muted', \App\Enums\UrgencyLevel::Standard->badge());
+        $this->assertSame('var(--ink-3)', \App\Enums\UrgencyLevel::Standard->color());
         $this->assertDatabaseHas('lookups', [
-            'group_key' => 'intake.preferred_language',
-            'value'     => 'French',
-            'label'     => 'French',
+            'group_key' => 'case.urgency',
+            'value'     => 'Standard',
+            'label'     => 'Standard',
         ]);
-    }
-
-    public function test_lookup_cannot_add_an_urgency_that_case_views_cannot_render(): void
-    {
-        foreach (['extreme', 'Standard'] as $value) {
-            $this->post(route('lookups.option.store'), [
-                'group_key' => 'case.urgency', 'value' => $value, 'label' => $value,
-            ])->assertSessionHasErrors('value');
-            $this->assertDatabaseMissing('lookups', ['group_key' => 'case.urgency', 'value' => $value]);
-        }
     }
 
     public function test_lookup_option_toggle_flips_active_state(): void
@@ -379,25 +473,25 @@ class StoreEndpointsTest extends TestCase
     {
         return [
             'hubLocation'       => $hubId,
-            'staffReceiving'    => 'Ali Khan',
-            'consent'           => Lookup::CONSENT_YES,
-            'heardAboutUs'      => 'community',
+            'staffReceiving'    => auth()->user()->name,
+            'consent'           => 'Yes, I consent',
+            'heardAboutUs'      => 'Community Outreach / Awareness Session',
             'fullName'          => 'Fatima Bibi',
             'fatherHusbandName' => 'Abdul Rehman',
             'gender'            => 'Female',
             'age'               => 32,
-            'maritalStatus'     => 'married',
-            'religion'          => 'Islam',
-            'educationLevel'    => 'primary',
-            'monthlyIncome'     => '5000-10000',
-            'disabilityStatus'  => 'none',
+            'maritalStatus'     => 'Married',
+            'religion'          => 'Muslim',
+            'educationLevel'    => 'Primary',
+            'monthlyIncome'     => 'Less than 30,000',
+            'disabilityStatus'  => 'No',
             'primaryContact'    => '03001234567',
             'tehsil'            => 'Hyderabad',
             'district'          => 'Hyderabad',
             'preferredLanguage' => 'Sindhi',
             'category'          => 'Family Law',
             'urgencyLevel'      => 'Medium',
-            'issueDescription'  => 'Sample description',
+            'issueDescription'  => 'Help with family law.',
             'assignedPathway'   => 'Legal Advice / Consultation',
             'pathwaySpecific'   => 'SLACC',
         ];

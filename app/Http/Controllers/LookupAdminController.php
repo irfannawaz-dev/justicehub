@@ -29,7 +29,7 @@ class LookupAdminController extends Controller
         $request->validate([
             'group_key'    => 'required|string|max:80',
             'value'        => match ($request->input('group_key')) {
-                'case.urgency' => ['required', 'string', Rule::enum(\App\Enums\UrgencyLevel::class)->except(\App\Enums\UrgencyLevel::Standard)],
+                'case.urgency' => ['required', 'string', Rule::enum(\App\Enums\UrgencyLevel::class)],
                 'intake.consent' => ['required', 'string', Rule::in([Lookup::CONSENT_YES, Lookup::CONSENT_NO])],
                 default => 'required|string|max:100',
             },

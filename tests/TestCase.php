@@ -36,8 +36,8 @@ abstract class TestCase extends BaseTestCase
     protected function asHubAdmin(?string $hubId = null): User
     {
         $hubId = $hubId ?? Hub::first()->id;
-        $user  = User::factory()->create(['role' => UserRole::HubAdmin, 'hub_id' => $hubId]);
-        $user->assignRole('hub-admin');
+        $user  = User::factory()->create(['role' => UserRole::HubCoordinator, 'hub_id' => $hubId]);
+        $user->assignRole(UserRole::HubCoordinator->value);
         $this->actingAs($user);
         return $user;
     }

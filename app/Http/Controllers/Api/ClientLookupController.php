@@ -11,8 +11,8 @@ class ClientLookupController extends Controller
     public function lookup(Request $request)
     {
         $request->validate([
-            'cnic' => 'nullable|string|size:13',
-            'phone' => 'nullable|string|min:10|max:15',
+            'cnic' => 'nullable|string|digits:13',
+            'phone' => 'nullable|string|digits_between:10,15',
         ]);
 
         $cnic = $request->input('cnic');

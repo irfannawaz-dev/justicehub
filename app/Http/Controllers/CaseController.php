@@ -4,8 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\CaseRecord;
 use App\Models\Hub;
+use App\Models\Lookup;
+use App\Support\PathwayOptions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 
 class CaseController extends Controller
 {
@@ -769,12 +772,14 @@ class CaseController extends Controller
         abort_unless($request->user()->can('cases.edit'), 403);
 
         $isPathway = $request->input('transfer_type') === 'pathway';
+        $pathways = $isPathway ? PathwayOptions::byPathway() : [];
+        $specifics = is_string($request->to_pathway) ? $pathways[$request->to_pathway] ?? [] : [];
 
         $data = $request->validate([
             'transfer_type'       => 'required|in:staff,pathway',
             'to_assignee'         => 'required|string|max:150',
-            'to_pathway'          => $isPathway ? 'required|string|max:255' : 'nullable',
-            'to_pathway_specific' => 'nullable|string|max:255',
+            'to_pathway'          => $isPathway ? ['required', 'string', 'max:255', Rule::in(array_keys($pathways))] : 'exclude',
+            'to_pathway_specific' => $isPathway ? [$specifics ? 'required' : 'nullable', 'string', 'max:255', Rule::in(array_column($specifics, 'value'))] : 'exclude',
             'transfer_date'       => 'required|date',
             'reason'              => 'required|string|min:10|max:1000',
         ]);
@@ -843,6 +848,15 @@ class CaseController extends Controller
         abort_unless($transfer->case_id === $case->id, 404);
         abort_unless($request->user()->can('cases.approve'), 403);
 
+        // Settings may have changed while this transfer was awaiting approval.
+        if ($transfer->transfer_type === 'pathway') {
+            $specifics = PathwayOptions::byPathway()[$transfer->to_pathway] ?? null;
+            if ($specifics === null || (filled($transfer->to_pathway_specific)
+                && !in_array($transfer->to_pathway_specific, array_column($specifics, 'value'), true))) {
+                return back()->with('error', 'The requested pathway is no longer available. Reject the request and select an active pathway for a new transfer.');
+            }
+        }
+
         $data = $request->validate([
             'approval_note' => 'nullable|string|max:500',
         ]);
@@ -864,6 +878,8 @@ class CaseController extends Controller
         if ($transfer->transfer_type === 'pathway' && $transfer->to_pathway) {
             $updateData['assigned_pathway']   = $transfer->to_pathway;
             $updateData['pathway_specific']   = $transfer->to_pathway_specific;
+            $updateData['pathway_govt_dept']  = $transfer->to_pathway === PathwayOptions::GOVERNMENT ? $transfer->to_pathway_specific : null;
+            $updateData['pathway_ngo_name']   = $transfer->to_pathway === PathwayOptions::NGO ? $transfer->to_pathway_specific : null;
         }
 
         $case->update($updateData);
@@ -1152,31 +1168,47 @@ class CaseController extends Controller
         $user = $request->user();
         abort_unless($user->can('cases.edit') || ($user->isHubCoordinator() && $case->assigned_to === $user->name), 403);
 
+        // Retired values can stay on an existing record, but cannot be newly selected.
+        $lookup = fn (string $column, string $group) => $request->input($column) === $case->{$column}
+            ? 'exclude'
+            : ['sometimes', in_array($column, ['gender', 'primary_issue'], true) ? 'required' : 'nullable', 'string', Lookup::activeRule($group)];
         $data = $request->validate([
             'name'                => 'required|string|max:255',
             'father_husband_name' => 'nullable|string|max:255',
-            'gender'              => 'nullable|string|max:50',
+            'gender'              => $lookup('gender', 'intake.gender'),
             'age'                 => 'nullable|integer|min:0|max:120',
-            'cnic'                => 'nullable|string|max:15',
-            'primary_contact'     => 'nullable|string|max:30',
-            'alternative_contact' => 'nullable|string|max:30',
-            'marital_status'      => 'nullable|string|max:50',
-            'religion'            => 'nullable|string|max:50',
-            'education_level'     => 'nullable|string|max:100',
+            // Leave unchanged legacy identifiers alone when editing unrelated details.
+            'cnic'                => $request->input('cnic') === $case->cnic ? 'exclude' : 'nullable|string|digits:13',
+            'primary_contact'     => $request->input('primary_contact') === $case->primary_contact ? 'exclude' : 'nullable|string|digits:11',
+            'alternative_contact' => $request->input('alternative_contact') === $case->alternative_contact ? 'exclude' : 'nullable|string|digits:11',
+            'marital_status'      => $lookup('marital_status', 'intake.marital_status'),
+            'religion'            => $lookup('religion', 'intake.religion'),
+            'education_level'     => $lookup('education_level', 'intake.education_level'),
             'occupation'          => 'nullable|string|max:100',
-            'income_bracket'      => 'nullable|string|max:100',
-            'disability_status'   => 'nullable|string|max:100',
+            'income_bracket'      => $lookup('income_bracket', 'intake.income_bracket'),
+            'disability_status'   => $lookup('disability_status', 'intake.disability_status'),
             'district'            => 'nullable|string|max:100',
             'tehsil'              => 'nullable|string|max:100',
             'union_council'       => 'nullable|string|max:100',
-            'language'            => 'nullable|string|max:50',
-            'referral_source'     => 'nullable|string|max:255',
-            'primary_issue'       => 'nullable|string|max:100',
+            'language'            => $lookup('language', 'intake.preferred_language'),
+            'referral_source'     => $lookup('referral_source', 'intake.referral_source'),
+            'primary_issue'       => $lookup('primary_issue', 'case.primary_issue'),
             'secondary_issue'     => 'nullable|string|max:100',
-            'urgency'             => 'nullable|string|max:50',
+            'urgency'             => $request->input('urgency') === $case->urgency?->value ? 'exclude'
+                : ['sometimes', 'required', 'string', Lookup::activeRule('case.urgency'), Rule::enum(\App\Enums\UrgencyLevel::class)],
             'issue_description'   => 'nullable|string|max:5000',
         ]);
 
+        $meta = $case->meta ?? [];
+        if (array_key_exists('referral_source', $data)) {
+            unset($meta['govt_referral_dept'], $meta['ngo_referral_org'], $meta['paralegal_name'], $meta['referral_source_other']);
+        }
+        if (array_key_exists('language', $data)) {
+            unset($meta['language_other']);
+        }
+        if ($meta !== ($case->meta ?? [])) {
+            $data['meta'] = $meta;
+        }
         $case->update(array_merge($data, ['last_update' => now()]));
 
         return redirect()->route('cases.show', $case)

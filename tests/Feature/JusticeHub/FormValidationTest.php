@@ -5,9 +5,15 @@ namespace Tests\Feature\JusticeHub;
 use App\Models\CaseRecord;
 use App\Models\Complaint;
 use App\Models\Hub;
+use App\Models\Lookup;
+use App\Models\Partner;
 use App\Models\Staff;
+use App\Models\User;
+use App\Support\PathwayOptions;
 use Database\Seeders\LookupSeeder;
 use Database\Seeders\TrainingSeeder;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
 /**
@@ -22,6 +28,7 @@ class FormValidationTest extends TestCase
     {
         parent::setUp();
         $this->seed(LookupSeeder::class);
+        \DB::table('locations')->insert(['province' => 'Sindh', 'district' => 'Hyderabad', 'taluka' => 'Hyderabad']);
         $this->seed(TrainingSeeder::class);
         $this->asHead();
     }
@@ -41,12 +48,393 @@ class FormValidationTest extends TestCase
             ->assertSessionHasErrors('age');
     }
 
+    public function test_intake_rejects_invalid_cnic_and_phone_numbers_even_with_unavailable_checked(): void
+    {
+        Mail::fake();
+        Notification::fake();
+        $invalid = ['cnic' => '123456789012X', 'primaryContact' => '0300123456x', 'alternativeContact' => 'abcdefghijk'];
+        foreach ([
+            $invalid,
+            $invalid + ['cnicUnknownChk' => '1', 'contactUnknownChk' => 'on'],
+            ['cnic' => '12345', 'primaryContact' => '0300123456', 'alternativeContact' => '123'],
+            ['cnic' => '12345678901234', 'primaryContact' => '030012345678', 'alternativeContact' => '123456789012'],
+        ] as $input) {
+            $this->post(route('intake.store'), $input + $this->validIntakeData())
+                ->assertSessionHasErrors(['cnic', 'primaryContact', 'alternativeContact']);
+        }
+        $this->post(route('intake.store'), ['contactUnknownChk' => '0', 'primaryContact' => 'text'] + $this->validIntakeData())
+            ->assertSessionHasErrors('primaryContact');
+        $this->assertDatabaseCount('cases', 0);
+    }
+
+    public function test_intake_preserves_leading_zeroes_and_saves_unavailable_numbers_as_null(): void
+    {
+        Mail::fake();
+        Notification::fake();
+        $data = $this->validIntakeData();
+        $this->post(route('intake.store'), [
+            'cnic' => '0123456789012', 'alternativeContact' => '03101234567', 'pathwaySpecificOther' => 'stale draft',
+        ] + $data)
+            ->assertSessionHasNoErrors()->assertRedirect(route('cases.index'));
+        $case = CaseRecord::firstOrFail();
+        $this->assertNull($case->pathway_specific_other);
+        $this->assertSame('0123456789012', $case->cnic);
+        $this->assertSame('03001234567', $case->primary_contact);
+        $this->assertSame('03101234567', $case->alternative_contact);
+
+        unset($data['primaryContact']);
+        $this->post(route('intake.store'), ['cnicUnknownChk' => '1', 'contactUnknownChk' => '1'] + $data)
+            ->assertSessionHasNoErrors()->assertRedirect(route('cases.index'));
+        $this->assertDatabaseHas('cases', ['cnic' => null, 'cnic_hash' => null, 'primary_contact' => null]);
+    }
+
+    public function test_intake_edit_validates_changed_numbers_and_preserves_legacy_formatting(): void
+    {
+        Mail::fake();
+        Notification::fake();
+        $this->post(route('intake.store'), ['cnic' => '0123456789012'] + $this->validIntakeData())
+            ->assertSessionHasNoErrors();
+        $case = CaseRecord::firstOrFail();
+        $url = route('cases.update-intake', $case);
+        $this->patch($url, [
+            'name' => 'Test', 'cnic' => 'not a number', 'primary_contact' => 'abc', 'alternative_contact' => 'xyz',
+        ])->assertSessionHasErrors(['cnic', 'primary_contact', 'alternative_contact']);
+        $case->update(['primary_contact' => '0300-1234567']);
+        $this->patch($url, [
+            'name' => 'Edited', 'cnic' => $case->cnic, 'primary_contact' => '0300-1234567',
+        ])->assertSessionHasNoErrors();
+        $this->assertSame('0300-1234567', $case->refresh()->primary_contact);
+        $this->assertNotNull($case->cnic_hash);
+        $this->patch($url, ['name' => 'Edited', 'cnic' => ''])->assertSessionHasNoErrors();
+        $this->assertNull($case->refresh()->cnic_hash);
+    }
+
+    public function test_intake_lookup_rejects_non_numeric_client_identifiers(): void
+    {
+        $this->getJson(route('api.client-lookup', ['cnic' => 'abcdefghijklm', 'phone' => 'abcdefghijk']))
+            ->assertUnprocessable()->assertJsonValidationErrors(['cnic', 'phone']);
+    }
+
+    private function removeAdrOther(): void
+    {
+        $other = Lookup::where('group_key', 'intake.pathway_specific')
+            ->where('parent_value', CaseRecord::ADR_PATHWAY)->where('value', 'Other')->sole();
+        $this->delete(route('lookups.option.destroy', $other))->assertSessionHasNoErrors();
+    }
+
+    public function test_intake_adr_other_only_appears_when_enabled_in_settings(): void
+    {
+        $adr = 'ADR / Dispute Resolution Support';
+        $this->removeAdrOther();
+        Partner::create(['id' => 'P-test-1', 'name' => 'Other', 'category' => 'ADR']);
+        Partner::create(['id' => 'P-test-2', 'name' => 'ADR partner', 'category' => 'ADR']);
+        $choices = fn () => array_column($this->get(route('intake.create'))->assertOk()->viewData('pathwayOptions')[$adr], 'value');
+        $this->assertNotContains('Other', $choices());
+        $this->post(route('lookups.option.store'), [
+            'group_key' => 'intake.pathway_specific', 'parent_value' => $adr,
+            'value' => 'Other', 'label' => 'Other',
+        ])->assertSessionHasNoErrors();
+        $row = Lookup::where('group_key', 'intake.pathway_specific')->where('parent_value', $adr)
+            ->where('value', 'Other')->firstOrFail();
+        $this->assertContains('Other', $choices());
+        $this->post(route('lookups.option.toggle', $row))->assertRedirect();
+        $this->assertNotContains('Other', $choices());
+        $this->post(route('lookups.option.toggle', $row))->assertRedirect();
+        $this->assertContains('Other', $choices());
+        $this->delete(route('lookups.option.destroy', $row))->assertRedirect();
+        $this->seed(LookupSeeder::class);
+        $this->assertNotContains('Other', $choices());
+        $this->assertNotContains('ADR partner', $choices());
+        $transfer = PathwayOptions::byPathway();
+        $this->assertNotContains('Other', array_column($transfer[$adr], 'value'));
+        $this->assertContains('Other', array_column($transfer['Mediation'], 'value'));
+        $this->post(route('intake.store'), [
+            'assignedPathway' => $adr, 'pathwaySpecific' => 'Other',
+        ] + $this->validIntakeData())->assertSessionHasErrors('pathwaySpecific');
+        $this->assertDatabaseCount('cases', 0);
+    }
+
+    public function test_intake_and_transfers_reject_removed_pathway_choices(): void
+    {
+        Mail::fake();
+        Notification::fake();
+        $data = $this->validIntakeData();
+        $this->post(route('intake.store'), $data)->assertSessionHasNoErrors();
+        $case = CaseRecord::firstOrFail();
+        $adr = 'ADR / Dispute Resolution Support';
+        $this->removeAdrOther();
+        $transfer = [
+            'transfer_type' => 'pathway', 'to_pathway' => $adr, 'to_pathway_specific' => 'Other',
+            'reason' => 'Needs dispute resolution', 'transfer_date' => today()->toDateString(),
+            'to_assignee' => 'Test Coordinator',
+        ];
+        $this->post(route('cases.reassign', $case), $transfer)->assertSessionHasErrors('to_pathway_specific');
+        $this->assertFalse($case->transfers()->exists());
+        $transfer['to_pathway_specific'] = 'Provincial Ombudsman';
+        $this->post(route('cases.reassign', $case), $transfer)->assertSessionHasNoErrors();
+        $this->assertTrue($case->transfers()->where('to_pathway_specific', 'Provincial Ombudsman')->exists());
+
+        $row = Lookup::where('group_key', 'intake.assigned_pathway')->where('value', $adr)->firstOrFail();
+        $this->post(route('lookups.option.toggle', $row))->assertRedirect();
+        $pending = $case->transfers()->sole();
+        $this->post(route('cases.transfer.approve', [$case, $pending]))->assertSessionHas('error');
+        $this->assertSame('pending', $pending->refresh()->status);
+        $this->assertSame($data['assignedPathway'], $case->refresh()->assigned_pathway);
+        $this->post(route('intake.store'), ['assignedPathway' => $adr, 'pathwaySpecific' => null] + $data)
+            ->assertSessionHasErrors('assignedPathway');
+        $this->assertDatabaseCount('cases', 1);
+    }
+
+    public function test_intake_accepts_only_lawyers_shown_in_the_assignment_dropdown(): void
+    {
+        Mail::fake();
+        Notification::fake();
+        $data = ['pathwaySpecific' => 'Justice Hub Lawyer'] + $this->validIntakeData();
+        $lawyer = User::factory()->create([
+            'role' => 'lawyer', 'hub_id' => $data['hubLocation'], 'is_active' => true, 'is_ghost' => false,
+        ]);
+        $this->get(route('intake.create'))->assertOk()
+            ->assertViewHas('lawyers', fn ($lawyers) => $lawyers->contains('id', $lawyer->id));
+        $input = ['assignedLawyer' => (string) $lawyer->id] + $data;
+        $this->post(route('intake.store'), $input)->assertSessionHasNoErrors();
+        $case = CaseRecord::sole();
+        $this->assertSame($lawyer->id, $case->meta['intake_lawyer_id']);
+        $this->assertSame($lawyer->name, $case->assigned_to);
+        $lawyer->update(['is_active' => false]);
+        $this->post(route('intake.store'), $input)->assertSessionHasErrors('assignedLawyer');
+        $lawyer->update(['is_active' => true, 'is_ghost' => true]);
+        $this->post(route('intake.store'), $input)->assertSessionHasErrors('assignedLawyer');
+        $this->post(route('intake.store'), ['assignedLawyer' => auth()->id()] + $data)->assertSessionHasErrors('assignedLawyer');
+        $this->assertDatabaseCount('cases', 1);
+    }
+
     public function test_intake_requires_assigned_pathway(): void
     {
         $data = $this->validIntakeData();
         unset($data['assignedPathway']);
         $this->post(route('intake.store'), $data)
             ->assertSessionHasErrors('assignedPathway');
+    }
+
+    public function test_intake_data_entry_sees_active_options_for_their_hub_without_lookup_management(): void
+    {
+        $user = $this->asDataEntry();
+        $this->get(route('intake.create'))->assertOk()
+            ->assertViewHas('hubs', fn ($hubs) => $hubs->keys()->all() === [$user->hub_id])
+            ->assertViewHas('pathwayOptions', PathwayOptions::byPathway());
+        $this->getJson(route('lookups.options.json', ['group_key' => 'intake.pathway_specific']))->assertForbidden();
+    }
+
+    public function test_intake_government_settings_control_save_edit_disable_and_delete(): void
+    {
+        Mail::fake();
+        Notification::fake();
+        $group = 'intake.pathway_specific';
+        $gov = PathwayOptions::GOVERNMENT;
+        $values = fn () => array_column(PathwayOptions::byPathway()[$gov], 'value');
+        Partner::create(['id' => 'QA-GOV', 'category' => 'Government', 'name' => 'Regional office']);
+        (require database_path('migrations/2026_12_21_000001_import_intake_pathway_options.php'))->up();
+        $this->assertEqualsCanonicalizing(['Other', 'Regional office'], $values());
+        $this->assertCount(2, Lookup::getOptions($group, $gov));
+        $this->post(route('lookups.option.store'), [
+            'group_key' => $group, 'parent_value' => $gov, 'label' => 'District desk', 'value' => 'district-desk',
+        ])->assertSessionHasNoErrors();
+        $desk = Lookup::where('group_key', $group)->where('value', 'district-desk')->firstOrFail();
+        $this->patch(route('lookups.option.update', $desk), [
+            'label' => 'Public desk', 'parent_value' => $gov, 'sort_order' => 0,
+        ])->assertSessionHasNoErrors();
+        $this->assertSame(['value' => 'district-desk', 'label' => 'Public desk'], PathwayOptions::byPathway()[$gov][0]);
+        $input = ['assignedPathway' => $gov, 'pathwaySpecific' => 'district-desk',
+            'heardAboutUs' => 'Government Department', 'govtReferralDept' => 'Deputy Commissioner Office',
+            'complaintDepartment' => 'stale department', 'pathwayNgoName' => 'stale organisation',
+        ] + $this->validIntakeData();
+        $this->post(route('intake.store'), $input)->assertSessionHasNoErrors();
+        $case = CaseRecord::firstOrFail();
+        $this->assertSame('district-desk', $case->pathway_specific);
+        $this->assertSame('district-desk', $case->pathway_govt_dept);
+        $this->assertSame('Deputy Commissioner Office', $case->meta['govt_referral_dept']);
+        $this->assertNull($case->complaint_department);
+        $this->assertNull($case->pathway_ngo_name);
+        $this->post(route('lookups.option.toggle', $desk))->assertRedirect();
+        $this->assertNotContains('district-desk', $values());
+        $this->post(route('intake.store'), $input)->assertSessionHasErrors('pathwaySpecific');
+        $this->delete(route('lookups.option.destroy', $desk))->assertRedirect();
+        $this->assertSame('district-desk', $case->refresh()->pathway_specific);
+        $this->assertCount(2, Lookup::getOptions($group, $gov));
+        $this->assertDatabaseCount('cases', 1);
+    }
+
+    public function test_intake_consent_and_ngo_choices_use_saved_values_after_a_label_change(): void
+    {
+        Mail::fake();
+        Notification::fake();
+        $declined = Lookup::where('group_key', 'intake.consent')->where('value', Lookup::CONSENT_NO)->firstOrFail();
+        $this->assertCount(2, Lookup::getOptions('intake.consent'));
+        $this->patch(route('lookups.option.update', $declined), [
+            'label' => 'Consent declined', 'sort_order' => 0,
+        ])->assertSessionHasNoErrors();
+        $this->get(route('intake.create'))->assertOk()->assertSee('Consent declined');
+        $this->post(route('lookups.option.toggle', $declined))->assertSessionHasErrors('value');
+        $this->delete(route('lookups.option.destroy', $declined))->assertSessionHasErrors('value');
+        $this->post(route('lookups.option.store'), [
+            'group_key' => 'intake.pathway_specific', 'parent_value' => PathwayOptions::NGO,
+            'value' => 'ngo-team', 'label' => 'Local support team',
+        ])->assertSessionHasNoErrors();
+        $data = [
+            'consent' => Lookup::CONSENT_NO, 'assignedPathway' => PathwayOptions::NGO,
+            'pathwaySpecific' => 'ngo-team', 'heardAboutUs' => 'NGO / CSO / NPO',
+            'ngoReferralOrg' => 'Aurat Foundation', 'govtReferralDept' => 'stale',
+        ] + $this->validIntakeData();
+        $this->post(route('intake.store'), $data)->assertSessionHasErrors('noConsentReason');
+        $this->post(route('intake.store'), ['noConsentReason' => 'Limited contact'] + $data)->assertSessionHasNoErrors();
+        $case = CaseRecord::sole();
+        $this->assertFalse($case->consent);
+        $this->assertSame('Aurat Foundation', $case->meta['ngo_referral_org']);
+        $this->assertSame('Limited contact', $case->no_consent_reason);
+        $this->assertSame('ngo-team', $case->pathway_specific);
+        $this->assertSame('ngo-team', $case->pathway_ngo_name);
+        $this->assertArrayNotHasKey('govt_referral_dept', $case->meta);
+        $this->assertSame('NGO / CSO / NPO', $case->referral_source);
+        $this->assertSame($data['category'], $case->primary_issue);
+        $this->assertSame($data['district'], $case->district);
+        $this->assertSame($data['tehsil'], $case->tehsil);
+        $this->assertSame($data['preferredLanguage'], $case->language);
+        $this->assertSame($data['gender'], $case->gender);
+        $this->assertSame($data['maritalStatus'], $case->marital_status);
+        $this->assertSame($data['monthlyIncome'], $case->income_bracket);
+        $this->assertSame($data['disabilityStatus'], $case->disability_status);
+        $this->assertSame($data['educationLevel'], $case->education_level);
+        $this->assertSame($data['religion'], $case->religion);
+        $this->assertSame($data['urgencyLevel'], $case->urgency->value);
+        $this->assertSame($data['staffReceiving'], $case->staff_receiving);
+        $this->assertSame($data['hubLocation'], $case->hub_id);
+        $this->assertSame($data['assignedPathway'], $case->assigned_pathway);
+    }
+
+    public function test_intake_rejects_stale_choices_and_keeps_empty_groups_editable(): void
+    {
+        $group = 'intake.education_level';
+        $this->assertNotEmpty(Lookup::getOptions($group));
+        foreach (Lookup::where('group_key', $group)->get() as $option) {
+            $this->delete(route('lookups.option.destroy', $option))->assertSessionHasNoErrors();
+        }
+        $this->assertSame([], Lookup::getOptions($group));
+        $this->get(route('settings.index', ['lookup_group' => $group]))->assertOk()
+            ->assertViewHas('activeLookupGroup', $group);
+        $data = [
+            'staffReceiving' => 'Missing staff', 'tehsil' => 'Wrong taluka', 'unionCouncil' => 'Unknown council',
+            'consent' => 'Maybe', 'heardAboutUs' => 'Government Department', 'govtReferralDept' => 'Unknown office',
+        ] + $this->validIntakeData();
+        $this->post(route('intake.store'), $data)->assertSessionHasErrors([
+            'staffReceiving', 'tehsil', 'unionCouncil', 'educationLevel', 'consent', 'govtReferralDept',
+        ]);
+        $this->assertDatabaseCount('cases', 0);
+        $this->post(route('lookups.option.store'), [
+            'group_key' => $group, 'value' => 'program-1', 'label' => 'New programme',
+        ])->assertSessionHasNoErrors();
+        $this->assertSame(['program-1' => 'New programme'], Lookup::selectOptions($group));
+    }
+
+    public function test_intake_import_keeps_existing_settings_partners_and_cases(): void
+    {
+        $group = 'intake.pathway_specific';
+        $gov = PathwayOptions::GOVERNMENT;
+        $adr = CaseRecord::ADR_PATHWAY;
+        $govRows = Lookup::where('group_key', $group)->where('parent_value', $gov);
+        $nadra = Lookup::create(['group_key' => $group, 'parent_value' => $gov, 'value' => 'NADRA']);
+        $nadra->update(['label' => 'Retired desk', 'is_active' => false, 'sort_order' => 6]);
+        $shared = Lookup::create(['group_key' => $group, 'value' => 'BISP', 'label' => 'Shared']);
+        Partner::create(['id' => 'P-100', 'category' => 'Government', 'name' => 'NADRA']);
+        Partner::create(['id' => 'P-101', 'category' => 'Government', 'name' => 'District desk']);
+        Partner::create(['id' => 'P-102', 'category' => 'ADR', 'name' => 'ADR desk']);
+        Partner::create(['id' => 'P-103', 'category' => 'NGO', 'name' => 'NGO desk']);
+        Partner::create(['id' => 'P-104', 'category' => 'ADR', 'name' => 'Other']);
+        Partner::create(['id' => 'P-105', 'category' => 'Government', 'name' => ' District desk ']);
+        $before = Partner::orderBy('id')->get()->toArray();
+        $this->assertNotContains('District desk', array_column(Lookup::getOptions($group, $gov), 'value'));
+        $migration = require database_path('migrations/2026_12_21_000001_import_intake_pathway_options.php');
+        $migration->up();
+        $migration->up();
+        $this->assertContains('District desk', array_column(Lookup::getOptions($group, $gov), 'value'));
+        $this->assertSame($before, Partner::orderBy('id')->get()->toArray());
+        $this->assertFalse($nadra->refresh()->is_active);
+        $this->assertSame('Retired desk', $nadra->label);
+        $this->assertSame(6, $nadra->sort_order);
+        $this->assertSame(1, (clone $govRows)->where('value', 'District desk')->count());
+        $this->assertFalse((clone $govRows)->where('value', 'BISP')->exists());
+        $this->assertNull($shared->refresh()->parent_value);
+        $options = PathwayOptions::byPathway();
+        $this->assertNotContains('NADRA', array_column($options[$gov], 'value'));
+        $this->assertContains('NGO desk', array_column($options[PathwayOptions::NGO], 'value'));
+        $this->assertSame(1, array_count_values(array_column($options[$adr], 'value'))['Other']);
+        $this->assertContains('ADR desk', array_column($options[$adr], 'value'));
+        $desk = Lookup::where('group_key', $group)->where('value', 'District desk')->firstOrFail();
+        $this->delete(route('lookups.option.destroy', $desk))->assertRedirect();
+        $this->assertNotContains('District desk', array_column(PathwayOptions::byPathway()[$gov], 'value'));
+    }
+
+    public function test_lookup_panel_matches_intake_for_both_ombudsman_names_and_preserves_parent_on_edit(): void
+    {
+        $group = 'intake.complaint_department';
+        $office = 'Provincial Ombudsman';
+        $alias = $office.' / Mohtasib';
+        Partner::create(['id' => 'QA-PROV', 'category' => 'Government', 'name' => $alias]);
+        (require database_path('migrations/2026_12_21_000001_import_intake_pathway_options.php'))->up();
+        $this->post(route('lookups.option.store'), [
+            'group_key' => $group, 'parent_value' => $office, 'value' => 'desk', 'label' => 'Test desk',
+        ])->assertSessionHasNoErrors();
+        $desk = Lookup::where('group_key', $group)->where('value', 'desk')->sole();
+        $this->patch(route('lookups.option.update', $desk), [
+            'label' => 'Desk <A> & B', 'sort_order' => 9900,
+        ])->assertSessionHasNoErrors();
+        $this->assertSame($office, $desk->refresh()->parent_value);
+        $this->assertSame(PathwayOptions::departmentsFor($office), PathwayOptions::departmentsFor($alias));
+        $this->assertSame('desk', array_key_last(PathwayOptions::departmentsFor($alias)));
+        $this->assertArrayNotHasKey('desk', PathwayOptions::departmentsFor('Federal Ombudsman'));
+        $this->post(route('lookups.option.store'), [
+            'group_key' => $group, 'parent_value' => $alias, 'value' => 'desk', 'label' => 'Duplicate',
+        ])->assertSessionHasErrors('value');
+
+        $query = ['group_key' => $group];
+        $json = $this->getJson(route('lookups.options.json', $query))->assertOk()->json();
+        foreach ([$office, 'Federal Ombudsman'] as $name) {
+            $parent = collect($json['parents'])->sole(fn ($p) => PathwayOptions::parentKey($p['value']) === strtolower($name));
+            $rows = collect($json['options'])->where('selected_parent', $parent['value'])->where('is_active', true);
+            $this->assertSame(array_keys(PathwayOptions::departmentsFor($name)), $rows->pluck('value')->all());
+        }
+        $panel = route('lookups.options.json', $query + ['panel' => 1]);
+        $this->get($panel)->assertOk()->assertSee('lookup-parent-filter')->assertSee('Desk <A> & B')
+            ->assertDontSee('Desk <A> & B', false);
+        $this->asHubAdmin(Hub::firstOrFail()->id);
+        $this->get($panel)->assertForbidden();
+    }
+
+    public function test_intake_rejects_inactive_lookups_and_wrong_ombudsman_departments(): void
+    {
+        Mail::fake();
+        Notification::fake();
+        $primary = 'Provincial Ombudsman';
+        $input = ['assignedPathway' => CaseRecord::ADR_PATHWAY, 'pathwaySpecific' => $primary] + $this->validIntakeData();
+        $this->post(route('lookups.option.store'), [
+            'group_key' => 'intake.complaint_department', 'parent_value' => 'Federal Ombudsman',
+            'label' => 'National Office', 'value' => 'national',
+        ])->assertSessionHasNoErrors();
+        $this->assertSame(PathwayOptions::departmentsFor('Federal Ombudsman'), PathwayOptions::departmentsFor('Federal Ombudsman / Mohtasib'));
+        $this->assertArrayHasKey('national', PathwayOptions::departmentsFor('Federal Ombudsman / Mohtasib'));
+        $this->assertSame([], PathwayOptions::departmentsFor('Ombudsman for Protection against Harassment of Women at Workplace'));
+        $this->post(route('intake.store'), ['complaintDepartment' => 'national'] + $input)
+            ->assertSessionHasErrors('complaintDepartment');
+        $this->post(route('intake.store'), ['complaintDepartment' => 'BISP'] + $input)
+            ->assertSessionHasNoErrors();
+        $this->assertSame('BISP', CaseRecord::firstOrFail()->complaint_department);
+        $language = Lookup::where('group_key', 'intake.preferred_language')->where('value', 'Sindhi')->firstOrFail();
+        $this->post(route('lookups.option.toggle', $language))->assertRedirect();
+        $this->post(route('intake.store'), ['complaintDepartment' => 'BISP'] + $input)
+            ->assertSessionHasErrors('preferredLanguage');
+        $this->post(route('lookups.option.store'), [
+            'group_key' => 'case.urgency', 'value' => 'extreme', 'label' => 'Extreme',
+        ])->assertSessionHasErrors('value');
+        $this->assertDatabaseCount('cases', 1);
     }
 
     // ─── Outreach ────────────────────────────────────────────────
@@ -401,25 +789,27 @@ class FormValidationTest extends TestCase
         $hub = Hub::first();
         return [
             'hubLocation'       => $hub->id,
-            'staffReceiving'    => 'Ali Khan',
-            'consent'           => 'yes',
-            'heardAboutUs'      => 'community',
+            'staffReceiving'    => auth()->user()->name,
+            'consent'           => 'Yes, I consent',
+            'heardAboutUs'      => 'Community Outreach / Awareness Session',
             'fullName'          => 'Fatima Bibi',
             'fatherHusbandName' => 'Abdul Rehman',
             'gender'            => 'Female',
             'age'               => 32,
-            'maritalStatus'     => 'married',
-            'religion'          => 'Islam',
-            'educationLevel'    => 'primary',
-            'monthlyIncome'     => '5000-10000',
-            'disabilityStatus'  => 'none',
+            'maritalStatus'     => 'Married',
+            'religion'          => 'Muslim',
+            'educationLevel'    => 'Primary',
+            'monthlyIncome'     => 'Less than 30,000',
+            'disabilityStatus'  => 'No',
             'primaryContact'    => '03001234567',
             'tehsil'            => 'Hyderabad',
             'district'          => 'Hyderabad',
             'preferredLanguage' => 'Sindhi',
             'category'          => 'Family Law',
             'urgencyLevel'      => 'Medium',
-            'assignedPathway'   => 'advice-only',
+            'issueDescription'  => 'Help with family law.',
+            'assignedPathway'   => 'Legal Advice / Consultation',
+            'pathwaySpecific'   => 'SLACC',
         ];
     }
 }

@@ -84,12 +84,15 @@
         }
 
         // Restore preference on load
-        apply(localStorage.getItem('jh_sidebar_collapsed') === '1');
+        const smallSettings = document.querySelector('.jh-settings') && matchMedia('(max-width: 760px)');
+        const restore = () => apply(smallSettings?.matches || localStorage.getItem('jh_sidebar_collapsed') === '1');
+        restore();
+        smallSettings?.addEventListener('change', restore);
 
         window.jhToggleSidebar = function () {
             var collapsed = sidebar.classList.contains('jh-sidebar-collapsed');
             apply(!collapsed);
-            localStorage.setItem('jh_sidebar_collapsed', collapsed ? '0' : '1');
+            if (!smallSettings?.matches) localStorage.setItem('jh_sidebar_collapsed', collapsed ? '0' : '1');
         };
     }());
     </script>

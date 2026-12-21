@@ -20,7 +20,7 @@
     $indicatorCount = \App\Models\Indicator::count();
 @endphp
 
-<div style="padding: 28px 36px 60px; max-width: 1100px; margin: 0 auto;">
+<div class="jh-settings" style="padding: 28px 36px 60px; max-width: 1100px; margin: 0 auto;">
 
     {{-- Header --}}
     <div style="margin-bottom: 28px; padding-bottom: 22px; border-bottom: 1px solid var(--rule);">
@@ -645,7 +645,7 @@
     ═══════════════════════════════════════════════════════════════ --}}
     @can('lookups.manage')
     @if($locationData)
-    @php $locSectionNum = $user->canSeeAllHubs() ? '6' : '5'; @endphp
+    @php $locSectionNum = $user->canSeeAllHubs() ? '7' : '6'; @endphp
     <div id="jh-locations" style="margin-bottom: 32px; max-width: 920px;">
         <div style="margin-bottom: 16px;">
             <div class="label-cap" style="font-size: 9.5px; margin-bottom: 4px;">{{ $locSectionNum }} &middot; Location Management</div>
@@ -655,7 +655,7 @@
             </p>
         </div>
 
-        <div style="display: grid; grid-template-columns: 300px 1fr; gap: 14px;">
+        <div class="settings-columns" style="display: grid; grid-template-columns: 300px 1fr; gap: 14px;">
             {{-- Left: District list --}}
             <div class="card" style="padding: 0; overflow: hidden; max-height: 500px; display: flex; flex-direction: column;">
                 <div style="padding: 12px 14px; border-bottom: 1px solid var(--rule); background: var(--paper);">
@@ -665,7 +665,7 @@
                 </div>
                 <div style="flex: 1; overflow-y: auto;" id="locDistrictList">
                     @foreach($locationData as $d)
-                    <button onclick="locSelectDistrict('{{ addslashes($d->district) }}', this)"
+                    <button onclick="locSelectDistrict(this.dataset.district, this)"
                             class="loc-district-btn"
                             data-district="{{ $d->district }}"
                             style="display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 10px 14px; border: none; border-bottom: 1px solid var(--rule-2); background: transparent; cursor: pointer; font-family: inherit; text-align: left; transition: background 100ms;"
@@ -693,7 +693,7 @@
                 <div style="flex: 1; overflow-y: auto; padding: 0;" id="locDetailBody">
                     <div style="padding: 40px 20px; text-align: center; color: var(--ink-4); font-size: 12px;">
                         <x-lucide-map-pin style="width:24px;height:24px;color:var(--ink-4);margin:0 auto 10px;" />
-                        Click a district on the left to view its locations.
+                        Select a district to view its locations.
                     </div>
                 </div>
             </div>
@@ -712,7 +712,7 @@
         </div>
 
         {{-- Partner table --}}
-        <div class="card" style="padding: 0; overflow: hidden; margin-bottom: 16px;">
+        <div class="card settings-table" style="padding: 0; overflow: hidden; margin-bottom: 16px;">
             <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
                 <thead>
                     <tr style="border-bottom: 1px solid var(--rule);">
@@ -783,7 +783,7 @@
             <div style="font-size: 11px; font-weight: 600; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 12px;">Add New Partner</div>
             <form method="POST" action="{{ route('settings.partner.store') }}">
                 @csrf
-                <div style="display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr; gap: 10px; align-items: end; flex-wrap: wrap;">
+                <div class="settings-columns" style="display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr; gap: 10px; align-items: end;">
                     <div>
                         <label style="display:block; font-size:9px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-3); margin-bottom:5px;">Organisation Name *</label>
                         <input type="text" name="name" required placeholder="e.g. Rozan Counselling" class="inp" style="width:100%; font-size:12.5px; box-sizing:border-box;" />
@@ -921,7 +921,7 @@
     function locFilterDistricts(search) {
         var s = search.toLowerCase();
         document.querySelectorAll('.loc-district-btn').forEach(function(btn) {
-            btn.style.display = btn.dataset.district.toLowerCase().includes(s) ? '' : 'none';
+            btn.style.display = btn.dataset.district.toLowerCase().includes(s) ? 'flex' : 'none';
         });
     }
 
@@ -942,14 +942,23 @@
         body.innerHTML = '<div style="padding:30px;text-align:center;color:var(--ink-4);font-size:12px;">Loading…</div>';
 
         fetch('/settings/locations/details?district=' + encodeURIComponent(district))
-            .then(function(r) { return r.json(); })
+            .then(function(r) {
+                if (!r.ok || r.redirected) throw new Error('Could not load locations');
+                return r.json();
+            })
             .then(function(rows) {
+                if (_locActiveDistrict !== district) return;
                 if (rows.length === 0) {
                     body.innerHTML = '<div style="padding:30px;text-align:center;color:var(--ink-4);font-size:12px;">No locations in this district.</div>';
                     return;
                 }
                 // Group by taluka
-                var grouped = {};
+                var grouped = Object.create(null);
+                var text = document.createElement('span');
+                function locationLabel(value) {
+                    text.textContent = value;
+                    return text.innerHTML;
+                }
                 rows.forEach(function(r) {
                     var key = r.taluka || '(No taluka)';
                     if (!grouped[key]) grouped[key] = [];
@@ -959,11 +968,11 @@
                 var html = '';
                 Object.keys(grouped).sort().forEach(function(taluka) {
                     html += '<div style="padding:8px 14px 4px;background:var(--paper);border-bottom:1px solid var(--rule-2);">';
-                    html += '<div style="font-size:11px;font-weight:600;color:var(--ink-2);letter-spacing:0.04em;text-transform:uppercase;">' + taluka + ' <span style="font-weight:400;color:var(--ink-4);">(' + grouped[taluka].length + ')</span></div>';
+                    html += '<div style="font-size:11px;font-weight:600;color:var(--ink-2);letter-spacing:0.04em;text-transform:uppercase;">' + locationLabel(taluka) + ' <span style="font-weight:400;color:var(--ink-4);">(' + grouped[taluka].length + ')</span></div>';
                     html += '</div>';
                     grouped[taluka].forEach(function(loc) {
                         html += '<div style="display:flex;align-items:center;justify-content:space-between;padding:7px 14px 7px 24px;border-bottom:1px solid var(--rule-2);font-size:12px;color:var(--ink-2);">';
-                        html += '<span>' + (loc.union_council || '<em style=color:var(--ink-4)>—</em>') + '</span>';
+                        html += '<span>' + (locationLabel(loc.union_council) || '<em style=color:var(--ink-4)>—</em>') + '</span>';
                         html += '<form method="POST" action="/settings/locations/' + loc.id + '" onsubmit="return confirm(\'Delete this entry?\')" style="margin:0;">';
                         html += '<input type="hidden" name="_token" value="' + document.querySelector('meta[name=csrf-token]').content + '">';
                         html += '<input type="hidden" name="_method" value="DELETE">';
@@ -973,6 +982,8 @@
                     });
                 });
                 body.innerHTML = html;
+            }).catch(function() {
+                if (_locActiveDistrict === district) body.textContent = 'Could not load locations. Select the district to retry.';
             });
     }
     </script>

@@ -1,5 +1,5 @@
-import '../css/settings.css';
 import './bootstrap';        // Laravel's axios bootstrap
+import '../css/settings.css';
 import * as bootstrap from 'bootstrap';  // Bootstrap 5 JS (dropdowns, modals, tooltips, etc.)
 window.bootstrap = bootstrap;
 
@@ -614,6 +614,44 @@ function jhInitLookups() {
 
 // Intake wizard (vanilla JS)
 // ─────────────────────────────────────────────────────────────
+// Keep leading zeroes. Reject an invalid paste as a whole instead of turning it into another number.
+function jhInitDigitFields() {
+    document.querySelectorAll('input[data-digits]').forEach(field => {
+        const length = Number(field.dataset.digits);
+        const allowed = value => /^[0-9]*$/.test(value) && value.length <= length;
+        const pattern = '[0-9]{' + length + '}';
+        const isEdit = field.form.id !== 'jh-intake-form';
+        let previous = field.value;
+
+        function validate() {
+            // Older cases can contain formatted numbers. Keep them intact until edited.
+            if (isEdit && field.value === field.defaultValue) field.removeAttribute('pattern');
+            else field.pattern = pattern;
+            field.setCustomValidity(field.validity.patternMismatch ? field.dataset.error : '');
+        }
+
+        field.addEventListener('beforeinput', event => {
+            if (event.inputType?.startsWith('insert') && event.data && /[^0-9]/.test(event.data)) {
+                event.preventDefault();
+            }
+        });
+        field.addEventListener('input', event => {
+            // Let users erase an invalid old draft or a legacy formatted number.
+            const deleting = event.inputType?.startsWith('delete') && field.value.length < previous.length;
+            if (!allowed(field.value) && !deleting) {
+                field.value = previous;
+            }
+            previous = field.value;
+            validate();
+        });
+        field.addEventListener('change', () => {
+            previous = field.value;
+            validate();
+        });
+        validate();
+    });
+}
+
 function jhInitIntakeWizard() {
     const form = document.getElementById('jh-intake-form');
     if (!form) return;
@@ -626,8 +664,8 @@ function jhInitIntakeWizard() {
     function saveDraft() {
         const data = { _step: step };
         form.querySelectorAll('input, select, textarea').forEach(el => {
-            if (!el.name || el.name === '_token') return;
-            data[el.name] = el.value;
+            if (!el.name || el.name === '_token' || el.readOnly) return;
+            data[el.name] = el.type === 'checkbox' ? el.checked : el.value;
         });
         try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(data)); } catch (_) {}
     }
@@ -639,8 +677,11 @@ function jhInitIntakeWizard() {
         // Restore field values
         Object.entries(data).forEach(([name, val]) => {
             if (name === '_step') return;
-            const el = form.querySelector(`[name="${name}"]`);
-            if (el) el.value = val;
+            const el = form.elements.namedItem(name);
+            if (!el || el.readOnly || name === '_token') return;
+            // Old drafts stored "on" for both checked and unchecked inputs.
+            if (el.type === 'checkbox') el.checked = val === true;
+            else el.value = val;
         });
         return data;
     }
@@ -649,8 +690,33 @@ function jhInitIntakeWizard() {
         try { sessionStorage.removeItem(DRAFT_KEY); } catch (_) {}
     }
 
-    const consent = form.querySelector('[name="consent"]');
     const pathwaySpecificMap = new Map(Object.entries(window._pathwaySpecificOptions || {}));
+    const fields = form.elements;
+    const numbers = [fields.cnic, fields.primaryContact, fields.alternativeContact, fields.age];
+    const searchClient = document.getElementById('intake-cnic-search-btn');
+
+    function syncAvailability() {
+        fields.cnic.disabled = fields.cnicUnknownChk.checked;
+        fields.primaryContact.disabled = fields.contactUnknownChk.checked;
+        fields.primaryContact.required = !fields.primaryContact.disabled;
+        if (fields.cnic.disabled) {
+            fields.cnic.value = '';
+            fields.repeatClient.value = '';
+            document.getElementById('intake-repeat-status').textContent = '';
+        }
+        if (fields.primaryContact.disabled) fields.primaryContact.value = '';
+        searchClient.disabled = fields.cnic.disabled;
+        numbers.forEach(field => field.dispatchEvent(new Event('change')));
+    }
+    fields.cnicUnknownChk.addEventListener('change', syncAvailability);
+    fields.contactUnknownChk.addEventListener('change', syncAvailability);
+
+    function invalidNumber() {
+        // Number inputs also accept expressions such as 1e2, which are not integer strings.
+        const age = fields.age;
+        age.setCustomValidity(age.value && !/^(0|[1-9][0-9]{0,2})$/.test(age.value) ? age.dataset.error : '');
+        return numbers.find(field => !field.disabled && !field.validity.valid);
+    }
 
     function getVal(name) {
         const el = form.querySelector(`[name="${name}"]`);
@@ -679,34 +745,32 @@ function jhInitIntakeWizard() {
         updateValidationHint();
     }
 
-    function canContinue() {
-        if (step === 1) {
+    function canContinue(current = step) {
+        if (current === 1) {
             if (!getVal('hubLocation') || !getVal('staffReceiving') || !getVal('consent')) return false;
-            if (getVal('consent') === consent.dataset.declined && !getVal('noConsentReason')) return false;
+            if (getVal('consent') === fields.consent.dataset.declined && !getVal('noConsentReason')) return false;
             return true;
         }
-        if (step === 2) {
+        if (current === 2) {
             if (!getVal('heardAboutUs')) return false;
             if (getVal('heardAboutUs') === 'Other - please specify' && !getVal('heardAboutUsOther')) return false;
             if (getVal('heardAboutUs') === 'Paralegal' && !getVal('paralegalName')) return false;
             return true;
         }
-        if (step === 3) {
-            var contactOk = (document.getElementById('contactUnknownChk') && document.getElementById('contactUnknownChk').checked) || !!getVal('primaryContact');
+        if (current === 3) {
+            if (invalidNumber()) return false;
             return !!(getVal('fullName') && getVal('fatherHusbandName') && getVal('gender') && getVal('age')
                 && getVal('maritalStatus') && getVal('religion') && getVal('educationLevel')
                 && getVal('monthlyIncome') && getVal('disabilityStatus')
-                && contactOk && getVal('tehsil') && getVal('district') && getVal('preferredLanguage'));
+                && (!fields.tehsil.required || getVal('tehsil')) && getVal('district') && getVal('preferredLanguage'));
         }
-        if (step === 4) return !!(getVal('category') && getVal('urgencyLevel'));
-        if (step === 5) {
+        if (current === 4) return !!(getVal('category') && getVal('urgencyLevel') && getVal('issueDescription'));
+        if (current === 5) {
             const pw = getVal('assignedPathway');
             if (!pw) return false;
             if (pathwaySpecificMap.get(pw)?.length && !getVal('pathwaySpecific')) return false;
             if (['Court Representation', 'Representation in Court'].includes(pw) && getVal('pathwaySpecific') === 'Justice Hub Lawyer' && !getVal('assignedLawyer')) return false;
-            if (pw === 'Civil Society / NGO / CSO / NPO' && form.elements.pathwayNgoName && !getVal('pathwayNgoName')) return false;
-            const department = document.getElementById('complaintDepartment');
-            if (department.required && !department.value) return false;
+            if (fields.complaintDepartment.required && !fields.complaintDepartment.value) return false;
             if (pw === 'Other' && !getVal('pathwayOtherDetails')) return false;
             return true;
         }
@@ -727,7 +791,8 @@ function jhInitIntakeWizard() {
         const hint = document.getElementById('intake-validation-hint');
         if (!hint) return;
         const ok = canContinue();
-        hint.textContent = ok ? '' : (step < 5 ? 'Complete required fields to continue' : 'Complete required fields to register');
+        const invalid = step === 3 && invalidNumber();
+        hint.textContent = ok ? '' : invalid?.dataset?.error || (step < 5 ? 'Complete required fields to continue' : 'Complete required fields to register');
         hint.style.display = ok ? 'none' : '';
     }
 
@@ -764,14 +829,13 @@ function jhInitIntakeWizard() {
     }
 
     // Wire up all conditional fields
-    toggleConditional('consent', consent.dataset.declined, 'intake-no-consent-box');
+    toggleConditional('consent', fields.consent.dataset.declined, 'intake-no-consent-box');
     toggleConditional('heardAboutUs', 'Other - please specify', 'intake-other-source-box');
     toggleConditional('heardAboutUs', 'Paralegal', 'intake-paralegal-box');
     toggleConditional('heardAboutUs', 'NGO / CSO / NPO', 'intake-ngo-box');
     toggleConditional('heardAboutUs', 'Government Department', 'intake-govt-box');
     toggleConditional('gender', 'Other', 'intake-gender-other-box');
     toggleConditional('preferredLanguage', 'Other', 'intake-lang-other-box');
-    toggleConditional('assignedPathway', 'Civil Society / NGO / CSO / NPO', 'intake-pw-ngo-box');
     toggleConditional('assignedPathway', 'Other', 'intake-pw-other-box');
     toggleConditional('pathwaySpecific', 'Other', 'intake-pw-specific-other-box');
 
@@ -838,8 +902,7 @@ function jhInitIntakeWizard() {
             updateCoordinatorBox();
         });
         updatePathwaySpecificOptions(pathwaySpecificSel.dataset.selected);
-        const department = document.getElementById('complaintDepartment');
-        if (department.dataset.selected) department.value = department.dataset.selected;
+        if (fields.complaintDepartment.dataset.selected) fields.complaintDepartment.value = fields.complaintDepartment.dataset.selected;
         updateCoordinatorBox();
     }
 
@@ -847,7 +910,16 @@ function jhInitIntakeWizard() {
     const hubSel2 = form.querySelector('[name="hubLocation"]');
     if (hubSel2) hubSel2.addEventListener('change', updateCoordinatorBox);
 
-    // ── Lawyer dropdown: show all lawyers (no hub filtering) ──────
+    // The hub suggests a district on user changes. Restore the client's own address in order.
+    function restoreLocation(data) {
+        if (data.district && window.intakeLocationCascade) {
+            fields.district.value = data.district;
+            window.intakeLocationCascade('district');
+            fields.tehsil.value = data.tehsil || '';
+            window.intakeLocationCascade('taluka');
+            fields.unionCouncil.value = data.unionCouncil || '';
+        }
+    }
 
     // ── Repeat-client lookup via Search button ──────────────────
     (function () {
@@ -859,12 +931,15 @@ function jhInitIntakeWizard() {
 
         function setField(name, value) {
             const el = form.querySelector(`[name="${name}"]`);
-            if (el && value != null && value !== '') el.value = value;
+            if (!el || el.disabled || value == null || value === '') return;
+            if (el.dataset.digits && (!/^[0-9]+$/.test(value) || String(value).length !== Number(el.dataset.digits))) return;
+            el.value = value;
+            if (el.dataset.digits) el.dispatchEvent(new Event('change'));
         }
 
         function doLookup() {
-            const cnic = cnicEl.value.replace(/\D/g, '');
-            if (cnic.length !== 13) {
+            const cnic = cnicEl.value;
+            if (cnicEl.disabled || !/^[0-9]{13}$/.test(cnic)) {
                 statusEl.textContent = 'Enter a valid 13-digit CNIC';
                 statusEl.style.color = 'var(--burgundy)';
                 return;
@@ -880,6 +955,7 @@ function jhInitIntakeWizard() {
             })
             .then(r => r.json())
             .then(data => {
+                if (cnicEl.disabled || cnicEl.value !== cnic) return;
                 if (!data.found) {
                     repeatEl.value = 'New';
                     statusEl.textContent = 'New Client';
@@ -906,22 +982,27 @@ function jhInitIntakeWizard() {
                 setField('monthlyIncome', c.monthlyIncome);
                 setField('disabilityStatus', c.disabilityStatus);
                 setField('fullAddress', c.fullAddress);
-                setField('unionCouncil', c.unionCouncil);
-                setField('tehsil', c.tehsil);
-                setField('district', c.district);
+                restoreLocation(c);
                 setField('preferredLanguage', c.preferredLanguage);
 
-                // Trigger conditional visibility updates
-                form.querySelectorAll('select').forEach(s => s.dispatchEvent(new Event('change', { bubbles: true })));
+                fields.gender.dispatchEvent(new Event('change'));
+                fields.preferredLanguage.dispatchEvent(new Event('change'));
+                updateNav();
+                updateValidationHint();
                 saveDraft();
             })
             .catch(() => {
+                if (cnicEl.disabled || cnicEl.value !== cnic) return;
                 statusEl.textContent = 'Lookup failed';
                 statusEl.style.color = 'var(--burgundy)';
             })
-            .finally(() => { searchBtn.disabled = false; });
+            .finally(() => { searchBtn.disabled = cnicEl.disabled; });
         }
 
+        cnicEl.addEventListener('input', () => {
+            repeatEl.value = '';
+            statusEl.textContent = '';
+        });
         searchBtn.addEventListener('click', doLookup);
     })();
 
@@ -941,24 +1022,43 @@ function jhInitIntakeWizard() {
     // Next button
     const nextBtn = document.getElementById('intake-next-btn');
     if (nextBtn) {
-        nextBtn.addEventListener('click', () => { if (canContinue()) showStep(step + 1); });
+        nextBtn.addEventListener('click', () => {
+            const invalid = step === 3 && invalidNumber();
+            if (invalid) invalid.reportValidity();
+            else if (canContinue()) showStep(step + 1);
+        });
     }
 
-    // Form submit guard — clear draft on successful submit
+    // Validate before the loading overlay locks the form, including restored drafts.
     form.addEventListener('submit', e => {
-        if (!canContinue()) { e.preventDefault(); return; }
+        const invalid = invalidNumber();
+        if (invalid || step !== totalSteps || !canContinue()) {
+            e.preventDefault();
+            if (invalid && step >= 3) {
+                showStep(3);
+                invalid.reportValidity();
+            }
+            return;
+        }
         clearDraft();
-    });
+    }, true);
 
     // Restore draft if available, then show the saved step
     const draft = restoreDraft();
+    syncAvailability();
     if (draft) {
         // Restore dependent fields before change handlers save the draft again.
-        step = draft._step || 1;
-        updatePathwaySpecificOptions(draft.pathwaySpecific);
+        const savedStep = Number.isInteger(draft._step) ? Math.min(totalSteps, draft._step) : 1;
+        updatePathwaySpecificOptions(draft.pathwaySpecific || (fields.assignedPathway.value === 'Civil Society / NGO / CSO / NPO' ? draft.pathwayNgoName : ''));
         const department = form.querySelector('[name="complaintDepartment"]');
         if (department && draft.complaintDepartment) department.value = draft.complaintDepartment;
-        form.querySelectorAll('select').forEach(el => el.dispatchEvent(new Event('change', { bubbles: true })));
+        form.querySelectorAll('select').forEach(el => {
+            if (!['hubLocation', 'district', 'tehsil'].includes(el.name)) el.dispatchEvent(new Event('change'));
+        });
+        restoreLocation(draft);
+        // A required choice may have been removed in Settings since this draft was saved.
+        while (step < savedStep && canContinue(step)) step++;
+        saveDraft();
     }
     showStep(step);
 }
@@ -983,5 +1083,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     jhInitGlobalSearch();
     jhInitLookups();
+    jhInitDigitFields();
     jhInitIntakeWizard();
 });

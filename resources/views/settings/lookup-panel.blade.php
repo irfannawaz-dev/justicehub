@@ -29,7 +29,7 @@
         @case('intake.staff')
         @case('intake.staff_designation')
         @case('intake.hub_location')
-            <p>New Intake reads hubs, staff and user records directly. Changes to this list do not change assignments.</p>
+            <p>New Intake reads active hubs, staff and user records directly. Changes to this list do not change assignments.</p>
             @break
         @case('intake.consent')
             <p>You can edit the wording and order. Keep the meaning of each consent choice unchanged.</p>
@@ -53,7 +53,6 @@
                         <select name="value" class="inp" required>
                             <option value="">Select urgency</option>
                             @foreach(\App\Enums\UrgencyLevel::cases() as $urgency)
-                                @continue($urgency === \App\Enums\UrgencyLevel::Standard)
                                 <option @disabled($options->contains('value', $urgency->value))>{{ $urgency->value }}</option>
                             @endforeach
                         </select>

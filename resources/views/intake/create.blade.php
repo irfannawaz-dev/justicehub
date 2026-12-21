@@ -86,11 +86,12 @@
                             <select name="staffReceiving" id="staffReceivingSelect" class="inp" required>
                                 <option value="{{ $defaultStaffName }}"
                                         data-designation="{{ $defaultStaffDesignation }}"
-                                        selected>
+                                        @selected(old('staffReceiving', $defaultStaffName) === $defaultStaffName)>
                                     {{ $defaultStaffName }}
                                 </option>
                                 @foreach($allStaff->where('name', '!=', $defaultStaffName) as $s)
                                 <option value="{{ $s->name }}"
+                                        @selected(old('staffReceiving') === $s->name)
                                         data-designation="{{ trim($s->staff_uid . ' - ' . $s->role, ' -') }}">
                                     {{ $s->name }}
                                 </option>
@@ -111,7 +112,7 @@
                     <script>
                     document.getElementById('staffReceivingSelect')?.addEventListener('change', function() {
                         const opt = this.options[this.selectedIndex];
-                        document.getElementById('staffDesignationInput').value = opt.dataset.designation ?? '';
+                        document.getElementById('staffDesignationInput').value = opt?.dataset.designation ?? '';
                     });
                     </script>
                     @endunless
@@ -166,11 +167,12 @@
 
                 <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-bottom: 14px;">
                     <div>
-                        <x-form-input name="cnic" :label="__('intake.cnic')" :mono="true" :hint="__('intake.cnic_hint')" maxlength="13" />
+                        <x-form-input name="cnic" :label="__('intake.cnic')" :mono="true" :hint="__('intake.cnic_hint')"
+                                      inputmode="numeric" pattern="[0-9]{13}" data-digits="13" :data-error="__('intake.cnic_hint')" />
                         <label style="display:flex; align-items:center; gap:6px; margin-top:6px; cursor:pointer; font-size:11px; color:var(--ink-3);">
                             <input type="checkbox" name="cnicUnknownChk" id="cnicUnknownChk" style="accent-color:var(--forest); width:14px; height:14px;"
-                                   onchange="jhToggleCnicValidation(this.checked)" {{ old('cnicUnknownChk') ? 'checked' : '' }}>
-                            CNIC not available — allow alternative entry
+                                   value="1" @checked(old('cnicUnknownChk'))>
+                            {{ __('intake.cnic_unavailable') }}
                         </label>
                         <button type="button" id="intake-cnic-search-btn" class="btn-ghost" style="margin-top: 8px; font-size: 11px; padding: 5px 14px; display: inline-flex; align-items: center; gap: 5px;">
                             <x-lucide-search style="width:12px;height:12px;" /> {{ __('intake.search_client') }}
@@ -179,16 +181,13 @@
                         <input type="hidden" name="repeatClient" value="">
                     </div>
                     <div>
-                        <label for="primaryContact" style="display: block; margin-bottom: 6px; font-size: 10px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3);">
-                            {{ __('intake.primary_contact') }} <span style="color: var(--burgundy);"> *</span>
-                        </label>
-                        <input type="text" id="primaryContact" name="primaryContact" class="inp mono"
-                               value="{{ old('primaryContact') }}" placeholder="03XXXXXXXXX"
-                               maxlength="11" pattern="[0-9]{11}" inputmode="numeric" required>
+                        <x-form-input name="primaryContact" :label="__('intake.primary_contact')" :mono="true" required
+                                      placeholder="03XXXXXXXXX" inputmode="numeric" pattern="[0-9]{11}" data-digits="11"
+                                      :data-error="__('intake.phone_hint')" />
                         <label style="display:flex; align-items:center; gap:6px; margin-top:6px; cursor:pointer; font-size:11px; color:var(--ink-3);">
                             <input type="checkbox" name="contactUnknownChk" id="contactUnknownChk" style="accent-color:var(--forest); width:14px; height:14px;"
-                                   onchange="jhToggleContactValidation(this.checked)" {{ old('contactUnknownChk') ? 'checked' : '' }}>
-                            Contact number not available — allow alternative entry
+                                   value="1" @checked(old('contactUnknownChk'))>
+                            {{ __('intake.phone_unavailable') }}
                         </label>
                     </div>
                 </div>
@@ -198,7 +197,7 @@
                 </div>
                 <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-bottom: 14px;">
                     <x-form-select name="gender" :label="__('intake.gender')" required lookup-group="intake.gender" />
-                    <x-form-input name="age" :label="__('intake.age')" type="number" required min="0" max="120" />
+                    <x-form-input name="age" :label="__('intake.age')" type="number" required inputmode="numeric" min="0" max="120" step="1" :data-error="__('intake.age_hint')" />
                 </div>
                 <div id="intake-gender-other-box" style="display:none; margin-bottom: 14px;">
                     <x-form-input name="genderOther" :label="__('intake.gender_other')" />
@@ -214,7 +213,8 @@
                     <x-form-select name="disabilityStatus" :label="__('intake.disability')" required lookup-group="intake.disability_status" />
                 </div>
                 <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-bottom: 14px;">
-                    <x-form-input name="alternativeContact" :label="__('intake.alt_contact')" :mono="true" />
+                    <x-form-input name="alternativeContact" :label="__('intake.alt_contact')" :mono="true"
+                                  inputmode="numeric" pattern="[0-9]{11}" data-digits="11" :data-error="__('intake.phone_hint')" />
                     <x-form-input name="fullAddress" :label="__('intake.full_address')" type="textarea" />
                 </div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 14px;">
@@ -269,11 +269,11 @@
                 {{-- Cascading specifics — populated by jhInitIntakeWizard() --}}
                 <div id="intake-pathway-specific-box" style="display:none; margin-top: 12px;">
                     <label style="display: block; margin-bottom: 6px; font-size: 10px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3);">{{ __('intake.specific_pathway') }} <span style="color: var(--burgundy);"> *</span></label>
-                    <select name="pathwaySpecific" class="inp" data-selected="{{ is_string(old('pathwaySpecific')) ? old('pathwaySpecific') : '' }}">
+                    <select name="pathwaySpecific" id="pathwaySpecific" aria-label="{{ __('intake.specific_pathway') }}" class="inp" data-selected="{{ is_string(old('pathwaySpecific')) ? old('pathwaySpecific') : '' }}">
                         <option value="">{{ __('intake.select') }}</option>
                     </select>
                     <div id="intake-pw-specific-other-box" style="display:none; margin-top: 10px;">
-                        <x-form-input name="pathwaySpecificOther" :label="__('intake.please_specify')" />
+                        <x-form-input name="pathwaySpecificOther" :label="__('intake.please_specify')" maxlength="255" />
                     </div>
                 </div>
 
@@ -295,7 +295,7 @@
                     <select name="assignedLawyer" id="lawyerSelect" class="inp">
                         <option value="">— Select lawyer —</option>
                         @foreach($lawyers as $lawyer)
-                        <option value="{{ $lawyer->id }}" data-hub="{{ $lawyer->hub_id }}">{{ $lawyer->name }}</option>
+                        <option value="{{ $lawyer->id }}" data-hub="{{ $lawyer->hub_id }}" @selected(old('assignedLawyer') == $lawyer->id)>{{ $lawyer->name }}</option>
                         @endforeach
                     </select>
                     @if($lawyers->isEmpty())
@@ -313,22 +313,6 @@
                            value="" placeholder="— Coordinator for selected hub —">
                     <input type="hidden" name="assignedCoordinator" id="intake-pw-coordinator-hidden">
                 </div>
-
-                {{-- NGO --}}
-                @if($ngoPartners)
-                <div id="intake-pw-ngo-box" style="display:none; margin-top: 12px;">
-                    <div>
-                        <label class="jh-field-label">Specific Organisation / NGO *</label>
-                        <select name="pathwayNgoName" class="inp" style="width:100%; font-size:13px; box-sizing:border-box;">
-                            <option value="">— Select organisation —</option>
-                            @foreach($ngoPartners as $ngo)
-                                <option value="{{ $ngo['value'] }}" @selected(old('pathwayNgoName') === $ngo['value'])>{{ $ngo['label'] }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                </div>
-
-                @endif
 
                 {{-- Other --}}
                 <div id="intake-pw-other-box" style="display:none; margin-top: 12px;">
@@ -371,43 +355,6 @@
     </form>
 </div>
 <script>
-// ── Contact number validation toggle ──
-document.addEventListener('DOMContentLoaded', function() {
-    var chk = document.getElementById('contactUnknownChk');
-    if (chk && chk.checked) jhToggleContactValidation(true);
-    var cnicChk = document.getElementById('cnicUnknownChk');
-    if (cnicChk && cnicChk.checked) jhToggleCnicValidation(true);
-});
-function jhToggleContactValidation(unknown) {
-    var inp = document.getElementById('primaryContact');
-    if (unknown) {
-        inp.removeAttribute('pattern');
-        inp.removeAttribute('maxlength');
-        inp.removeAttribute('inputmode');
-        inp.placeholder = 'Enter any available number or code…';
-        inp.required = false;
-    } else {
-        inp.setAttribute('pattern', '[0-9]{11}');
-        inp.setAttribute('maxlength', '11');
-        inp.setAttribute('inputmode', 'numeric');
-        inp.placeholder = '03XXXXXXXXX';
-        inp.required = true;
-    }
-}
-function jhToggleCnicValidation(unknown) {
-    var inp = document.querySelector('[name="cnic"]');
-    if (!inp) return;
-    if (unknown) {
-        inp.removeAttribute('maxlength');
-        inp.removeAttribute('inputmode');
-        inp.placeholder = 'Enter any available ID or note…';
-    } else {
-        inp.setAttribute('maxlength', '13');
-        inp.setAttribute('inputmode', 'numeric');
-        inp.placeholder = '';
-    }
-}
-
 // ── Location cascade data ──
 var _locHubDistricts = @json($hubDistricts);
 var _locData = @json($locationData);
@@ -426,6 +373,8 @@ function intakeLocationCascade(level) {
     var distData = _locData[district] || {};
 
     if (level === 'district') {
+        tehsilSel.required = !district || !!distData.talukas?.length;
+        tehsilSel.disabled = !tehsilSel.required;
         tehsilSel.innerHTML = '<option value="">Select taluka…</option>';
         ucSel.innerHTML     = '<option value="">Select taluka first…</option>';
 
@@ -458,7 +407,7 @@ function intakeLocationCascade(level) {
         if (!district) return;
 
         var ucsMap = distData.ucs || {};
-        var ucs = ucsMap[taluka] || ucsMap['__none__'] || [];
+        var ucs = new Set([...(ucsMap[taluka] || []), ...(ucsMap['__none__'] || [])]);
         ucs.forEach(function(uc) {
             var o = document.createElement('option');
             o.value = uc; o.textContent = uc;
@@ -468,7 +417,8 @@ function intakeLocationCascade(level) {
 }
 
 // ── Submit lock: prevent double-submit, show loading state ──
-document.getElementById('jh-intake-form').addEventListener('submit', function() {
+document.getElementById('jh-intake-form').addEventListener('submit', function(event) {
+    if (event.defaultPrevented) return;
     var btn    = document.getElementById('intake-submit-btn');
     var idle   = document.getElementById('intake-submit-idle');
     var loading = document.getElementById('intake-submit-loading');
@@ -517,6 +467,13 @@ document.getElementById('jh-intake-form').addEventListener('submit', function() 
             intakeLocationCascade('district');
         }
     }
+    @if(is_string(old('district')))
+        districtSel.value = {{ Js::from(old('district')) }};
+        intakeLocationCascade('district');
+        document.getElementById('intakeTehsil').value = {{ Js::from(old('tehsil')) }};
+        intakeLocationCascade('taluka');
+        document.getElementById('intakeUC').value = {{ Js::from(old('unionCouncil')) }};
+    @endif
 })();
 
 </script>

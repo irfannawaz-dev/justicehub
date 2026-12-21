@@ -6,6 +6,7 @@
     'lookupGroup' => null,
     'lookupParent' => null,
     'selected' => null,
+    'preserveSelected' => false,
     'placeholder' => null,
     'hint' => null,
 ])
@@ -33,6 +34,9 @@
         {{ $attributes }}
     >
         <option value="">{{ $placeholder ?? __('common.select') }}</option>
+        @if($preserveSelected && $lookupGroup && is_string($selected) && filled($selected) && !array_key_exists($selected, $options))
+            <option value="{{ $selected }}" @selected($selectedValue === $selected)>{{ $selected }} ({{ __('intake.previous_value') }})</option>
+        @endif
         @foreach($options as $value => $optLabel)
             <option value="{{ $value }}" {{ $selectedValue == $value ? 'selected' : '' }}>
                 {{ $optLabel }}

@@ -18,12 +18,12 @@
     ]
   },
   "resources/js/app.js": {
-    "file": "assets/app-DWVmY4Ht.js",
+    "file": "assets/app-BdrLbCeO.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true,
     "css": [
-      "assets/app-CPPZdV4m.css"
+      "assets/app-BAZ8mtzv.css"
     ]
   }
 }

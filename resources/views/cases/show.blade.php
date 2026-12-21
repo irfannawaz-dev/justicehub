@@ -506,11 +506,28 @@
                             </div>
                             <div class="jh-intake-row">
                                 <div class="jh-intake-label">{{ __('cases.referral_source') }}</div>
-                                <div class="jh-intake-value">{{ $case->referral_source ?? '---' }}</div>
+                                <div class="jh-intake-value">
+                                    {{ $case->referral_source ?? '---' }}
+                                    @php
+                                        $sourceDetail = match ($case->referral_source) {
+                                            'Government Department' => data_get($case->meta, 'govt_referral_dept'),
+                                            'NGO / CSO / NPO' => data_get($case->meta, 'ngo_referral_org'),
+                                            'Paralegal' => data_get($case->meta, 'paralegal_name'),
+                                            'Other - please specify' => data_get($case->meta, 'referral_source_other'),
+                                            default => null,
+                                        };
+                                    @endphp
+                                    @if(filled($sourceDetail)) ({{ $sourceDetail }}) @endif
+                                </div>
                             </div>
                             <div class="jh-intake-row">
                                 <div class="jh-intake-label">{{ __('cases.preferred_language') }}</div>
-                                <div class="jh-intake-value">{{ $case->language ?? '---' }}</div>
+                                <div class="jh-intake-value">
+                                    {{ $case->language ?? '---' }}
+                                    @if($case->language === 'Other' && filled(data_get($case->meta, 'language_other')))
+                                        ({{ data_get($case->meta, 'language_other') }})
+                                    @endif
+                                </div>
                             </div>
                             <div class="jh-intake-row">
                                 <div class="jh-intake-label">{{ __('cases.primary_legal_issue') }}</div>
@@ -2648,23 +2665,23 @@
             <x-form-input name="father_husband_name" label="Father / Husband Name" :value="$case->father_husband_name" />
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-bottom:16px;">
-            <x-form-select name="gender" label="Gender" required lookup-group="intake.gender" :selected="$case->gender" />
+            <x-form-select name="gender" label="Gender" required lookup-group="intake.gender" preserve-selected :selected="$case->gender" />
             <x-form-input name="age" label="Age" type="number" min="0" max="120" :value="$case->age" />
-            <x-form-input name="cnic" label="CNIC" :value="$case->cnic" maxlength="15" />
+            <x-form-input name="cnic" label="CNIC" :value="$case->cnic" inputmode="numeric" data-digits="13" :data-error="__('intake.cnic_hint')" />
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px;">
-            <x-form-input name="primary_contact" label="Primary Contact" :value="$case->primary_contact" />
-            <x-form-input name="alternative_contact" label="Alternative Contact" :value="$case->alternative_contact" />
+            <x-form-input name="primary_contact" label="Primary Contact" :value="$case->primary_contact" inputmode="numeric" data-digits="11" :data-error="__('intake.phone_hint')" />
+            <x-form-input name="alternative_contact" label="Alternative Contact" :value="$case->alternative_contact" inputmode="numeric" data-digits="11" :data-error="__('intake.phone_hint')" />
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-bottom:16px;">
-            <x-form-select name="marital_status" label="Marital Status" lookup-group="intake.marital_status" :selected="$case->marital_status" />
-            <x-form-select name="religion" label="Religion" lookup-group="intake.religion" :selected="$case->religion" />
-            <x-form-select name="education_level" label="Education Level" lookup-group="intake.education_level" :selected="$case->education_level" />
+            <x-form-select name="marital_status" label="Marital Status" lookup-group="intake.marital_status" preserve-selected :selected="$case->marital_status" />
+            <x-form-select name="religion" label="Religion" lookup-group="intake.religion" preserve-selected :selected="$case->religion" />
+            <x-form-select name="education_level" label="Education Level" lookup-group="intake.education_level" preserve-selected :selected="$case->education_level" />
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-bottom:16px;">
             <x-form-input name="occupation" label="Occupation" :value="$case->occupation" />
-            <x-form-select name="income_bracket" label="Income Bracket" lookup-group="intake.income_bracket" :selected="$case->income_bracket" />
-            <x-form-select name="disability_status" label="Disability Status" lookup-group="intake.disability_status" :selected="$case->disability_status" />
+            <x-form-select name="income_bracket" label="Income Bracket" lookup-group="intake.income_bracket" preserve-selected :selected="$case->income_bracket" />
+            <x-form-select name="disability_status" label="Disability Status" lookup-group="intake.disability_status" preserve-selected :selected="$case->disability_status" />
         </div>
 
         {{-- Address --}}
@@ -2678,13 +2695,13 @@
         <div style="font-size:9.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-3); margin:16px 0 12px; padding-bottom:6px; border-bottom:1px solid var(--rule);">{{ __('cases.intake_assessment') }}</div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px;">
-            <x-form-select name="language" label="Preferred Language" lookup-group="intake.preferred_language" :selected="$case->language" />
-            <x-form-select name="referral_source" label="Referral Source" lookup-group="intake.referral_source" :selected="$case->referral_source" />
+            <x-form-select name="language" label="Preferred Language" lookup-group="intake.preferred_language" preserve-selected :selected="$case->language" />
+            <x-form-select name="referral_source" label="Referral Source" lookup-group="intake.referral_source" preserve-selected :selected="$case->referral_source" />
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-bottom:16px;">
-            <x-form-select name="primary_issue" label="Primary Legal Issue" lookup-group="case.primary_issue" :selected="$case->primary_issue" />
+            <x-form-select name="primary_issue" label="Primary Legal Issue" lookup-group="case.primary_issue" preserve-selected :selected="$case->primary_issue" />
             <x-form-input name="secondary_issue" label="Secondary Issue" :value="$case->secondary_issue" />
-            <x-form-select name="urgency" label="Urgency" lookup-group="case.urgency" :selected="$case->urgency->value" />
+            <x-form-select name="urgency" label="Urgency" lookup-group="case.urgency" preserve-selected :selected="$case->urgency->value" />
         </div>
 
         <div style="margin-bottom:16px;">
@@ -2750,9 +2767,9 @@
                     </label>
                     <select name="to_pathway" id="jh-transfer-pathway" class="inp" style="width:100%; font-size:12px;" onchange="jhTransferPathwayChange(this.value)">
                         <option value="">— Select pathway —</option>
-                        @foreach(['Legal Advice / Consultation', 'Court Representation', 'Mediation', 'ADR / Dispute Resolution Support', 'Government Department / Public Institution', 'Civil Society / NGO / CSO / NPO'] as $pw)
+                        @foreach(\App\Models\Lookup::selectOptions('intake.assigned_pathway') as $pw => $label)
                             @if($pw !== $case->assigned_pathway)
-                            <option value="{{ $pw }}">{{ $pw }}</option>
+                            <option value="{{ $pw }}">{{ $label }}</option>
                             @endif
                         @endforeach
                     </select>
@@ -2828,6 +2845,7 @@ function jhTransferTypeChange(type) {
         pathwayLabel.style.borderColor = 'var(--rule)';
         pathwayLabel.style.background = '';
         if (pwSelect) { pwSelect.required = false; pwSelect.value = ''; }
+        jhUpdateTransferSpecific('');
         // Show all staff when in staff mode
         jhFilterStaff('');
     }
@@ -2839,9 +2857,12 @@ function jhTransferPathwayChange(pw) {
 function jhUpdateTransferSpecific(pw) {
     var sel = document.getElementById('jh-transfer-specific');
     if (!sel) return;
-    const map = {{ Js::from(\App\Support\PathwayOptions::byPathway(forTransfer: true)) }};
+    const map = new Map(Object.entries({{ Js::from(\App\Support\PathwayOptions::byPathway()) }}));
     sel.options.length = 1;
-    for (const {value, label} of map[pw] || []) {
+    const options = map.get(pw) || [];
+    sel.required = options.length > 0;
+    sel.disabled = !sel.required;
+    for (const {value, label} of options) {
         sel.add(new Option(label, value));
     }
 }
