@@ -139,20 +139,16 @@ class CasesExport implements FromQuery, ShouldAutoSize, WithColumnFormatting, Wi
         // Disposition filter (same as index)
         if ($disposition && $disposition !== 'all') {
             $litigationPathways = ['Court Representation', 'Representation in Court'];
-            $adrPathways = ['Mediation', 'ADR / Dispute Resolution Support'];
-            $referredPathways = ['Government Department / Public Institution', 'Civil Society / NGO / CSO / NPO', 'Referral', 'Other'];
             $advicePathways = ['Legal Advice / Consultation', 'Information & Awareness'];
 
-            $q->where(function ($sq) use ($disposition, $litigationPathways, $adrPathways, $referredPathways, $advicePathways) {
+            $q->where(function ($sq) use ($disposition, $litigationPathways, $advicePathways) {
                 if ($disposition === 'litigation') {
                     $sq->where('disposition', 'litigation')
                         ->orWhere(fn ($q2) => $q2->whereNull('disposition')->whereIn('assigned_pathway', $litigationPathways));
                 } elseif ($disposition === 'adr') {
-                    $sq->where('disposition', 'adr')
-                        ->orWhere(fn ($q2) => $q2->whereNull('disposition')->whereIn('assigned_pathway', $adrPathways));
+                    $sq->adrDisposition();
                 } elseif ($disposition === 'referred') {
-                    $sq->where('disposition', 'referred')
-                        ->orWhere(fn ($q2) => $q2->whereNull('disposition')->whereIn('assigned_pathway', $referredPathways));
+                    $sq->referredDisposition();
                 } elseif (in_array($disposition, ['advice', 'advice-only'], true)) {
                     $sq->whereIn('disposition', ['advice', 'advice-only'])
                         ->orWhere(fn ($q2) => $q2->whereNull('disposition')->whereIn('assigned_pathway', $advicePathways));
@@ -166,11 +162,11 @@ class CasesExport implements FromQuery, ShouldAutoSize, WithColumnFormatting, Wi
                 if ($pathway === 'mediation') {
                     $sq->where('assigned_pathway', 'Mediation');
                 } elseif ($pathway === 'adr') {
-                    $sq->where('assigned_pathway', 'ADR / Dispute Resolution Support');
+                    $sq->adrPathway();
                 } elseif ($pathway === 'court') {
                     $sq->whereIn('assigned_pathway', ['Court Representation', 'Representation in Court']);
                 } elseif ($pathway === 'referred') {
-                    $sq->whereIn('assigned_pathway', ['Referral', 'Government Department / Public Institution', 'Civil Society / NGO / CSO / NPO']);
+                    $sq->referredPathway();
                 } elseif ($pathway === 'legal_advice') {
                     $sq->where('assigned_pathway', 'Legal Advice / Consultation');
                 } elseif ($pathway === 'info_awareness') {

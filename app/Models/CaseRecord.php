@@ -8,6 +8,7 @@ use App\Enums\UrgencyLevel;
 use App\Enums\RiskLevel;
 use App\Traits\HasHubScope;
 use App\Traits\Auditable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -20,6 +21,44 @@ class CaseRecord extends Model
     protected $table = 'cases';
 
     public const COURT_PATHWAYS = ['Court Representation', 'Representation in Court'];
+
+    private const GOVERNMENT_PATHWAY = 'Government Department / Public Institution';
+    public const ADR_PATHWAY = 'ADR / Dispute Resolution Support';
+    public const REFERRED_PATHWAYS = [self::GOVERNMENT_PATHWAY, 'Civil Society / NGO / CSO / NPO', 'Referral', 'Other'];
+
+    public function scopeGovernmentOmbudsman(Builder $query): Builder
+    {
+        // Explicit NULL check keeps government cases without a specific pathway in Referred.
+        return $query->where('assigned_pathway', self::GOVERNMENT_PATHWAY)
+            ->whereNotNull('pathway_specific')
+            ->where('pathway_specific', 'like', '%Ombudsman%');
+    }
+
+    public function scopeAdrPathway(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q) => $q->where('assigned_pathway', self::ADR_PATHWAY)
+            ->orWhere(fn (Builder $govt) => $govt->governmentOmbudsman()));
+    }
+
+    public function scopeReferredPathway(Builder $query): Builder
+    {
+        return $query->whereIn('assigned_pathway', self::REFERRED_PATHWAYS)
+            ->whereNot(fn (Builder $govt) => $govt->governmentOmbudsman());
+    }
+
+    // Only infer a disposition when the case does not already have one.
+    public function scopeAdrDisposition(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q) => $q->where('disposition', 'adr')
+            ->orWhere(fn (Builder $missing) => $missing->whereNull('disposition')
+                ->where(fn (Builder $service) => $service->adrPathway()->orWhere('assigned_pathway', 'Mediation'))));
+    }
+
+    public function scopeReferredDisposition(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q) => $q->where('disposition', 'referred')
+            ->orWhere(fn (Builder $missing) => $missing->whereNull('disposition')->referredPathway()));
+    }
 
     public function isCourtRepresentation(): bool
     {

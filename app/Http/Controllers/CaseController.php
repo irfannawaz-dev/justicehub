@@ -54,11 +54,11 @@ class CaseController extends Controller
                 if ($pw === 'mediation') {
                     $q->where('assigned_pathway', 'Mediation');
                 } elseif ($pw === 'adr') {
-                    $q->where('assigned_pathway', 'ADR / Dispute Resolution Support');
+                    $q->adrPathway();
                 } elseif ($pw === 'court') {
                     $q->whereIn('assigned_pathway', ['Court Representation', 'Representation in Court']);
                 } elseif ($pw === 'referred') {
-                    $q->whereIn('assigned_pathway', ['Referral', 'Government Department / Public Institution', 'Civil Society / NGO / CSO / NPO']);
+                    $q->referredPathway();
                 } elseif ($pw === 'legal_advice') {
                     $q->where('assigned_pathway', 'Legal Advice / Consultation');
                 } elseif ($pw === 'info_awareness') {
@@ -105,23 +105,16 @@ class CaseController extends Controller
         $totalAll = (clone $hubBase)->count();
 
         $litigationPathways = ['Court Representation', 'Representation in Court'];
-        $adrPathways        = ['Mediation', 'ADR / Dispute Resolution Support'];
-        $referredPathways   = ['Government Department / Public Institution', 'Civil Society / NGO / CSO / NPO', 'Referral', 'Other'];
+        $adrPathways        = ['Mediation', CaseRecord::ADR_PATHWAY];
+        $referredPathways   = CaseRecord::REFERRED_PATHWAYS;
         $advicePathways     = ['Legal Advice / Consultation', 'Information & Awareness'];
-
-        // Count ombudsman cases (Govt pathway but functionally ADR)
-        $ombudsmanDispoCount = (clone $hubBase)
-            ->where('assigned_pathway', 'Government Department / Public Institution')
-            ->where('pathway_specific', 'like', '%Ombudsman%')
-            ->where(fn($q) => $q->whereNull('disposition')->orWhere('disposition', ''))
-            ->count();
 
         $dispositionCounts = [
             'all'         => $totalAll,
             'advice-only' => (clone $hubBase)->where(fn($q) => $q->where('disposition', 'advice-only')->orWhere(fn($q2) => $q2->whereNull('disposition')->whereIn('assigned_pathway', $advicePathways)))->count(),
             'litigation'  => (clone $hubBase)->where(fn($q) => $q->where('disposition', 'litigation')->orWhere(fn($q2) => $q2->whereNull('disposition')->whereIn('assigned_pathway', $litigationPathways)))->count(),
-            'adr'         => (clone $hubBase)->where(fn($q) => $q->where('disposition', 'adr')->orWhere(fn($q2) => $q2->whereNull('disposition')->whereIn('assigned_pathway', $adrPathways)))->count() + $ombudsmanDispoCount,
-            'referred'    => (clone $hubBase)->where(fn($q) => $q->where('disposition', 'referred')->orWhere(fn($q2) => $q2->whereNull('disposition')->whereIn('assigned_pathway', $referredPathways)))->count() - $ombudsmanDispoCount,
+            'adr'         => (clone $hubBase)->adrDisposition()->count(),
+            'referred'    => (clone $hubBase)->referredDisposition()->count(),
             'pending'     => (clone $hubBase)->where(fn($q) => $q->whereNull('disposition')->orWhere('disposition', ''))->whereNotIn('assigned_pathway', array_merge($litigationPathways, $adrPathways, $referredPathways, $advicePathways))->count(),
         ];
 
@@ -130,22 +123,23 @@ class CaseController extends Controller
         $courtCases = (clone $hubBase)->whereIn('assigned_pathway', ['Court Representation', 'Representation in Court']);
         $courtConnectedCount = (clone $courtCases)->lasConnected()->count();
 
-        // Ombudsman cases (under Govt pathway) count as ADR, not Referred
-        $ombudsmanCount = (clone $hubBase)
-            ->where('assigned_pathway', 'Government Department / Public Institution')
-            ->where('pathway_specific', 'like', '%Ombudsman%')
-            ->count();
-
         $pathwayCounts = [
             'legal_advice'  => (clone $hubBase)->where('assigned_pathway', 'Legal Advice / Consultation')->count(),
             'mediation'     => (clone $hubBase)->where('assigned_pathway', 'Mediation')->count(),
-            'adr'           => (clone $hubBase)->where('assigned_pathway', 'ADR / Dispute Resolution Support')->count() + $ombudsmanCount,
+            'adr'           => (clone $hubBase)->adrPathway()->count(),
             'court'         => (clone $hubBase)->whereIn('assigned_pathway', ['Court Representation', 'Representation in Court'])->count(),
             'court_in_cms'  => $courtConnectedCount,
             'court_not_cms' => (clone $courtCases)->count() - $courtConnectedCount,
-            'referred'      => (clone $hubBase)->whereIn('assigned_pathway', ['Government Department / Public Institution', 'Civil Society / NGO / CSO / NPO', 'Referral', 'Other'])->count() - $ombudsmanCount,
+            'referred'      => (clone $hubBase)->referredPathway()->count(),
             'info_awareness'=> (clone $hubBase)->where('assigned_pathway', 'Information & Awareness')->count(),
         ];
+
+        // Include the selected ADR or Referred disposition in its cohort totals too.
+        if ($request->disposition === 'adr') {
+            $base->adrDisposition();
+        } elseif ($request->disposition === 'referred') {
+            $base->referredDisposition();
+        }
 
         // ── Cohort & status counts from filtered base ──
         $totalFiltered = (clone $base)->count();
@@ -174,15 +168,13 @@ class CaseController extends Controller
 
         // ── Final paginated query (adds disposition + status on top of base) ──
         $query = clone $base;
-        if ($request->filled('disposition') && $request->disposition !== 'all') {
+        if ($request->filled('disposition') && !in_array($request->disposition, ['all', 'adr', 'referred'], true)) {
             $d = $request->disposition;
-            $query->where(function($q) use ($d, $litigationPathways, $adrPathways, $referredPathways, $advicePathways) {
+            $query->where(function($q) use ($d, $litigationPathways, $advicePathways) {
                 $q->where('disposition', $d);
                 // Also include cases where disposition is null but pathway implies this disposition
                 $pathwayMap = [
                     'litigation'  => $litigationPathways,
-                    'adr'         => $adrPathways,
-                    'referred'    => $referredPathways,
                     'advice-only' => $advicePathways,
                 ];
                 if (isset($pathwayMap[$d])) {

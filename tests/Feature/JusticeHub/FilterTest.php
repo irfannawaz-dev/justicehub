@@ -2,11 +2,14 @@
 
 namespace Tests\Feature\JusticeHub;
 
+use App\Enums\UserRole;
+use App\Exports\CasesExport;
 use App\Models\CaseRecord;
 use App\Models\Complaint;
 use App\Models\Evidence;
 use App\Models\Feedback;
 use App\Models\Hub;
+use App\Models\User;
 use Database\Seeders\LookupSeeder;
 use Tests\TestCase;
 
@@ -51,6 +54,94 @@ class FilterTest extends TestCase
             ->assertOk()
             ->assertSee('CL-FILT04')
             ->assertDontSee('CL-FILT03');
+    }
+
+    public function test_cases_pathway_tiles_lists_and_report_use_the_same_cases(): void
+    {
+        $hub = Hub::firstOrFail();
+        $government = 'Government Department / Public Institution';
+        $rows = [
+            'DIRECT' => ['ADR / Dispute Resolution Support', 'Federal Ombudsman'],
+            'GOV-OMB' => [$government, 'Provincial Ombudsman / Mohtasib'],
+            'GOV' => [$government, 'Police'],
+            'GOV-NULL' => [$government, null],
+            'OTHER' => ['Other', null],
+            'NGO' => ['Civil Society / NGO / CSO / NPO', 'Ombudsman'],
+            'REF' => ['Referral', null],
+            'MED' => ['Mediation', null],
+            'COURT' => ['Court Representation', null],
+            'ADVICE' => ['Legal Advice / Consultation', null],
+        ];
+        foreach ($rows as $uid => [$pathway, $specific]) {
+            $this->makeCase($hub->id, [
+                'case_uid' => $uid, 'case_ref' => 'REF-'.$uid, 'disposition' => null,
+                'assigned_pathway' => $pathway, 'pathway_specific' => $specific,
+            ]);
+        }
+        $this->makeCase(Hub::whereKeyNot($hub->id)->firstOrFail()->id, [
+            'assigned_pathway' => $government, 'pathway_specific' => 'Federal Ombudsman',
+        ]);
+
+        $referred = ['GOV', 'GOV-NULL', 'OTHER', 'NGO', 'REF'];
+        $expected = [
+            'adr' => ['DIRECT', 'GOV-OMB'], 'referred' => $referred,
+            'mediation' => ['MED'], 'legal_advice' => ['ADVICE'], 'court' => ['COURT'],
+        ];
+        foreach ($expected as $key => $uids) {
+            $this->assertCaseResults(['hub' => $hub->id, 'pathway' => $key], $uids);
+        }
+        $this->assertCaseResults(['hub' => $hub->id, 'disposition' => 'adr'], ['DIRECT', 'GOV-OMB', 'MED']);
+        $this->assertCaseResults(['hub' => $hub->id, 'disposition' => 'referred'], $referred);
+    }
+
+    public function test_cases_saved_disposition_takes_precedence_over_pathway(): void
+    {
+        $hub = Hub::firstOrFail();
+        $this->makeCase($hub->id, [
+            'case_uid' => 'EXPLICIT-REF', 'assigned_pathway' => 'Government Department / Public Institution',
+            'pathway_specific' => 'Federal Ombudsman', 'disposition' => 'referred',
+        ]);
+        $this->makeCase($hub->id, [
+            'case_uid' => 'EXPLICIT-ADR', 'assigned_pathway' => 'Other', 'disposition' => 'adr',
+        ]);
+
+        $this->assertCaseResults(['disposition' => 'adr'], ['EXPLICIT-ADR']);
+        $this->assertCaseResults(['disposition' => 'referred'], ['EXPLICIT-REF']);
+        $this->assertCaseResults(['pathway' => 'adr'], ['EXPLICIT-REF']);
+        $this->assertCaseResults(['pathway' => 'referred'], ['EXPLICIT-ADR']);
+    }
+
+    public function test_cases_pathway_counts_and_results_respect_the_users_hub(): void
+    {
+        $hub = Hub::firstOrFail();
+        $other = Hub::whereKeyNot($hub->id)->firstOrFail();
+        foreach ([$hub, $other] as $location) {
+            $this->makeCase($location->id, [
+                'case_uid' => 'OMB-'.$location->id, 'assigned_pathway' => 'Government Department / Public Institution',
+                'pathway_specific' => 'Federal Ombudsman', 'disposition' => null,
+            ]);
+            $this->makeCase($location->id, [
+                'case_uid' => 'OTHER-'.$location->id, 'assigned_pathway' => 'Other', 'disposition' => null,
+            ]);
+        }
+        foreach ([UserRole::HubCoordinator, UserRole::DataEntry] as $role) {
+            $user = User::factory()->create(['role' => $role, 'hub_id' => $hub->id]);
+            $user->assignRole($role->value);
+            $this->actingAs($user);
+            $this->assertCaseResults(['pathway' => 'adr'], ['OMB-'.$hub->id]);
+            $this->assertCaseResults(['pathway' => 'referred'], ['OTHER-'.$hub->id]);
+        }
+    }
+
+    private function assertCaseResults(array $filters, array $expected): void
+    {
+        $page = $this->get(route('cases.index', $filters))->assertOk();
+        $type = isset($filters['pathway']) ? 'pathway' : 'disposition';
+        $this->assertSame(count($expected), $page->viewData($type.'Counts')[$filters[$type]]);
+        $this->assertSame(count($expected), $page->viewData('counts')['total']);
+        $this->assertSame(count($expected), $page->viewData('cases')->total());
+        $this->assertEqualsCanonicalizing($expected, $page->viewData('cases')->pluck('case_uid')->all());
+        $this->assertEqualsCanonicalizing($expected, (new CasesExport($filters))->query()->pluck('case_uid')->all());
     }
 
     public function test_cases_filter_by_status_active(): void
