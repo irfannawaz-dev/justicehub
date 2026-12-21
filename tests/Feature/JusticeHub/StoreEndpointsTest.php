@@ -5,7 +5,10 @@ namespace Tests\Feature\JusticeHub;
 use App\Models\CaseRecord;
 use App\Models\Complaint;
 use App\Models\Hub;
+use App\Models\Lookup;
+use App\Models\Partner;
 use App\Models\Staff;
+use App\Support\PathwayOptions;
 use Database\Seeders\IndicatorSeeder;
 use Database\Seeders\LookupSeeder;
 use Database\Seeders\TrainingSeeder;
@@ -29,8 +32,60 @@ class StoreEndpointsTest extends TestCase
 
     // ─── Intake ──────────────────────────────────────────────────
 
+    public function test_lookup_partner_import_preserves_settings_and_deleted_options_stay_deleted(): void
+    {
+        $group = 'intake.pathway_specific';
+        $parent = PathwayOptions::NGO;
+        Partner::create(['id' => 'P-QA-1', 'category' => 'NGO', 'name' => 'Test desk']);
+        Partner::create(['id' => 'P-QA-2', 'category' => 'NGO', 'name' => 'Retired desk']);
+        $disabled = Lookup::create([
+            'group_key' => $group, 'parent_value' => $parent, 'value' => 'Retired desk',
+            'is_active' => false, 'label' => 'Custom label', 'sort_order' => 12,
+        ]);
+        $migration = require database_path('migrations/2026_12_21_000001_import_intake_pathway_options.php');
+        $migration->up();
+        $migration->up();
+        $this->assertFalse($disabled->refresh()->is_active);
+        $this->assertSame('Custom label', $disabled->label);
+        $this->assertSame(12, $disabled->sort_order);
+        $this->assertCount(2, Lookup::getOptions('intake.consent'));
+        $this->get(route('lookups.options.json', ['group_key' => $group, 'panel' => 1]))
+            ->assertOk()->assertSee('Test desk')->assertSee('Custom label')->assertSee('lookup-parent-filter');
+
+        $option = Lookup::where('group_key', $group)->where('value', 'Test desk')->sole();
+        $this->patch(route('lookups.option.update', $option), [
+            'label' => 'Renamed desk', 'parent_value' => $parent, 'sort_order' => 2,
+        ])->assertSessionHasNoErrors();
+        $this->get(route('intake.create'))->assertOk()->assertSee('>Renamed desk</option>', false)->assertDontSee('>Retired desk</option>', false);
+        $this->post(route('lookups.option.toggle', $option))->assertSessionHasNoErrors();
+        $this->get(route('intake.create'))->assertOk()->assertDontSee('>Renamed desk</option>', false);
+        $this->post(route('lookups.option.toggle', $option))->assertSessionHasNoErrors();
+        $this->get(route('intake.create'))->assertSee('>Renamed desk</option>', false);
+        $this->delete(route('lookups.option.destroy', $option))->assertSessionHasNoErrors();
+        $this->assertNotContains('Test desk', array_column(PathwayOptions::byPathway()[$parent], 'value'));
+        $this->assertDatabaseHas('partners', ['id' => 'P-QA-1', 'name' => 'Test desk']);
+    }
+
+    public function test_lookup_removing_other_from_adr_does_not_change_government_choices(): void
+    {
+        $adr = 'ADR / Dispute Resolution Support';
+        $other = Lookup::where('group_key', 'intake.pathway_specific')
+            ->where('parent_value', $adr)->where('value', 'Other')->sole();
+        $this->delete(route('lookups.option.destroy', $other))->assertSessionHasNoErrors();
+        $options = PathwayOptions::byPathway();
+        $this->assertNotContains('Other', array_column($options[$adr], 'value'));
+        $this->assertContains('Other', array_column($options[PathwayOptions::GOVERNMENT], 'value'));
+        $data = $this->validIntakeData(Hub::first()->id);
+        $data['assignedPathway'] = $adr;
+        $data['pathwaySpecific'] = 'Other';
+        $this->post(route('intake.store'), $data)->assertSessionHasErrors('pathwaySpecific');
+    }
+
     public function test_intake_creates_case_record(): void
     {
+        \Illuminate\Support\Facades\Http::fake();
+        \Illuminate\Support\Facades\Mail::fake();
+        \Illuminate\Support\Facades\Notification::fake();
         $hub = Hub::first();
 
         $this->post(route('intake.store'), $this->validIntakeData($hub->id))
@@ -221,16 +276,26 @@ class StoreEndpointsTest extends TestCase
     public function test_lookup_option_store_adds_to_group(): void
     {
         $this->post(route('lookups.option.store'), [
-            'group_key' => 'case.urgency',
-            'value'     => 'extreme',
-            'label'     => 'Extreme',
+            'group_key' => 'intake.preferred_language',
+            'value'     => 'French',
+            'label'     => 'French',
         ])->assertRedirect();
 
         $this->assertDatabaseHas('lookups', [
-            'group_key' => 'case.urgency',
-            'value'     => 'extreme',
-            'label'     => 'Extreme',
+            'group_key' => 'intake.preferred_language',
+            'value'     => 'French',
+            'label'     => 'French',
         ]);
+    }
+
+    public function test_lookup_cannot_add_an_urgency_that_case_views_cannot_render(): void
+    {
+        foreach (['extreme', 'Standard'] as $value) {
+            $this->post(route('lookups.option.store'), [
+                'group_key' => 'case.urgency', 'value' => $value, 'label' => $value,
+            ])->assertSessionHasErrors('value');
+            $this->assertDatabaseMissing('lookups', ['group_key' => 'case.urgency', 'value' => $value]);
+        }
     }
 
     public function test_lookup_option_toggle_flips_active_state(): void
@@ -315,7 +380,7 @@ class StoreEndpointsTest extends TestCase
         return [
             'hubLocation'       => $hubId,
             'staffReceiving'    => 'Ali Khan',
-            'consent'           => 'yes',
+            'consent'           => Lookup::CONSENT_YES,
             'heardAboutUs'      => 'community',
             'fullName'          => 'Fatima Bibi',
             'fatherHusbandName' => 'Abdul Rehman',
@@ -332,7 +397,9 @@ class StoreEndpointsTest extends TestCase
             'preferredLanguage' => 'Sindhi',
             'category'          => 'Family Law',
             'urgencyLevel'      => 'Medium',
-            'assignedPathway'   => 'advice-only',
+            'issueDescription'  => 'Sample description',
+            'assignedPathway'   => 'Legal Advice / Consultation',
+            'pathwaySpecific'   => 'SLACC',
         ];
     }
 }

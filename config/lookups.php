@@ -269,7 +269,6 @@ return [
         ['value' => 'Other',                               'parent' => 'Mediation'],
         ['value' => 'Provincial Ombudsman',                'parent' => 'ADR / Dispute Resolution Support'],
         ['value' => 'Federal Ombudsman',                   'parent' => 'ADR / Dispute Resolution Support'],
-        ['value' => 'Other',                               'parent' => 'ADR / Dispute Resolution Support'],
     ],
 
     'intake.pathway_govt' => [

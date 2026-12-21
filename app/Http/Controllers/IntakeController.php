@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Mail\NewCaseIntake;
 use App\Models\CaseRecord;
 use App\Models\Hub;
+use App\Models\Lookup;
 use App\Models\ServiceEncounter;
 use App\Services\DashboardMetricsService;
 use App\Services\LasCmsSyncService;
@@ -75,29 +76,25 @@ class IntakeController extends Controller
 
         $pathwayOptions = PathwayOptions::byPathway();
 
-        $ngoPartners = \App\Models\Partner::whereIn('category', ['NGO', 'Civil Society', 'CSO', 'NPO'])
-            ->orderBy('name')->pluck('name');
-
-        // Complaint departments grouped by parent (Provincial Ombudsman, Federal Ombudsman, etc.)
-        $complaintDepts = \App\Models\Lookup::where('group_key', 'intake.complaint_department')
-            ->where('is_active', true)
-            ->orderBy('sort_order')
-            ->get(['value', 'label', 'parent_value'])
-            ->groupBy(fn($item) => $item->parent_value ?: '__all__')
-            ->map(fn($group) => $group->mapWithKeys(fn($item) => [$item->value => $item->label ?: $item->value]));
+        // Keep the existing organisation dropdown and pathway_ngo_name storage.
+        $ngoPartners = $pathwayOptions[PathwayOptions::NGO] ?? [];
+        unset($pathwayOptions[PathwayOptions::NGO]);
+        $complaintDepts = PathwayOptions::complaintDepartments();
 
         return view('intake.create', compact('hubs', 'hubDistricts', 'locationData', 'lawyers', 'allStaff', 'defaultStaffName', 'defaultStaffDesignation', 'hubCoordinators', 'pathwayOptions', 'ngoPartners', 'complaintDepts'));
     }
 
     public function store(Request $request)
     {
-        $specifics = is_string($request->assignedPathway)
-            ? PathwayOptions::byPathway()[$request->assignedPathway] ?? []
-            : [];
+        $pathways = PathwayOptions::byPathway();
+        $isNgo = $request->assignedPathway === PathwayOptions::NGO;
+        $options = is_string($request->assignedPathway) ? $pathways[$request->assignedPathway] ?? [] : [];
+        $specifics = $isNgo ? [] : $options;
+        $departments = is_string($request->pathwaySpecific) ? PathwayOptions::departmentsFor($request->pathwaySpecific) : [];
         $request->validate([
             'hubLocation'       => 'required|string|exists:hubs,id',
             'staffReceiving'    => 'required|string',
-            'consent'           => 'required|string',
+            'consent'           => ['required', 'string', Lookup::activeRule('intake.consent')],
             'heardAboutUs'      => 'required|string',
             'referralType'      => 'nullable|in:Incoming,Outgoing',
             'referralContactPerson' => 'nullable|string|max:255',
@@ -118,7 +115,9 @@ class IntakeController extends Controller
             'category'          => 'required|string',
             'urgencyLevel'      => 'required|string',
             'issueDescription'  => 'required|string|max:2000',
-            'assignedPathway'   => 'required|string',
+            'assignedPathway'   => ['required', 'string', Rule::in(array_keys($pathways))],
+            'pathwayNgoName'    => $isNgo ? [$options ? 'required' : 'nullable', 'string', Rule::in(array_column($options, 'value'))] : 'exclude',
+            'complaintDepartment' => $departments ? ['required', 'string', Rule::in(array_keys($departments))] : 'exclude',
             'pathwaySpecific'   => [$specifics ? 'required' : 'nullable', 'string', Rule::in(array_column($specifics, 'value'))],
         ]);
 
@@ -185,7 +184,7 @@ class IntakeController extends Controller
                 'referral_source'         => $request->heardAboutUs,
                 'referral_type'           => $request->referralType,
                 'referral_contact_person' => $request->referralContactPerson,
-                'consent'            => $request->consent === 'Yes, I consent',
+                'consent'            => $request->consent === Lookup::CONSENT_YES,
                 'no_consent_reason'  => $request->noConsentReason,
                 'returning_client'   => $request->repeatClient === 'Repeat',
                 'staff_receiving'    => $request->staffReceiving,
@@ -200,7 +199,7 @@ class IntakeController extends Controller
                 'pathway_specific'   => $request->pathwaySpecific,
                 'pathway_specific_other' => $request->pathwaySpecificOther,
                 'pathway_govt_dept'  => $request->pathwayGovernmentDept,
-                'pathway_ngo_name'   => $request->pathwayNgoName,
+                'pathway_ngo_name'   => $request->assignedPathway === PathwayOptions::NGO ? $request->pathwayNgoName : null,
                 'pathway_other_details' => $request->pathwayOtherDetails,
                 'complaint_department' => $request->complaintDepartment,
                 'is_gbv'             => str_contains(strtolower($request->category ?? ''), 'gbv'),

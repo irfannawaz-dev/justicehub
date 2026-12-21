@@ -15,10 +15,8 @@ class SettingsController extends Controller
 {
     public function index(Request $request)
     {
-        $lookupData       = null;
         $lookupGroupKeys  = collect();
         $activeLookupGroup = null;
-        $activeLookupOptions = collect();
         $lookupTotalGroups = 0;
         $lookupTotalOptions = 0;
 
@@ -27,25 +25,17 @@ class SettingsController extends Controller
             $lookupGroupKeys = Lookup::select('group_key')
                 ->distinct()
                 ->orderBy('group_key')
-                ->pluck('group_key');
+                ->pluck('group_key')
+                // Keep an empty group editable after its last option has been removed.
+                ->pipe(fn ($keys) => collect(array_keys(Lookup::INTAKE_FIELDS))->merge($keys))
+                ->unique()->values();
 
             $lookupTotalGroups  = $lookupGroupKeys->count();
             $lookupTotalOptions = Lookup::count();
 
-            // Only load options for the selected group
-            $activeLookupGroup = $request->input('lookup_group');
-            if ($activeLookupGroup && $lookupGroupKeys->contains($activeLookupGroup)) {
-                $activeLookupOptions = Lookup::where('group_key', $activeLookupGroup)
-                    ->orderBy('sort_order')
-                    ->get();
-            } else {
-                $activeLookupGroup = null;
-            }
-
-            // Keep $lookupData for backward-compat with view count expressions
-            $lookupData = $activeLookupGroup
-                ? collect([$activeLookupGroup => $activeLookupOptions])
-                : collect();
+            // Rows are fetched once, by the lookup panel.
+            $group = $request->query('lookup_group');
+            $activeLookupGroup = is_string($group) && $lookupGroupKeys->containsStrict($group) ? $group : null;
         }
 
         // Location data for admin
@@ -85,8 +75,7 @@ class SettingsController extends Controller
         ];
 
         return view('settings.index', compact(
-            'lookupData', 'lookupGroupKeys', 'activeLookupGroup',
-            'activeLookupOptions', 'lookupTotalGroups', 'lookupTotalOptions',
+            'lookupGroupKeys', 'activeLookupGroup', 'lookupTotalGroups', 'lookupTotalOptions',
             'locationData', 'partners', 'partnerCategories', 'moduleSettings',
             'cacheSettings'
         ));

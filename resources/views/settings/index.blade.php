@@ -31,6 +31,13 @@
         <p style="font-size: 13.5px; color: var(--ink-3); line-height: 1.55; margin: 0; max-width: 720px;">
             Personalise how the Justice Hub CMS behaves. Hub scope and theme apply immediately and persist across sessions.
         </p>
+        @can('lookups.manage')
+        <nav class="settings-shortcuts" aria-label="New Intake settings">
+            <a href="#jh-lookup-manager">Dropdown options</a>
+            <a href="{{ route('settings.index', ['lookup_group' => 'intake.pathway_specific']) }}#jh-lookup-manager">Specific pathways</a>
+            <a href="#jh-locations">Districts, talukas and union councils</a>
+        </nav>
+        @endcan
     </div>
 
     {{-- ═══════════════════════════════════════════════════════════════
@@ -444,7 +451,6 @@
         Section 5 — Lookup Management (Head / lookups.manage only)
         ═══════════════════════════════════════════════════════════════ --}}
     @can('lookups.manage')
-    @if($lookupData)
     @php
         $sectionNum = $user->canSeeAllHubs() ? '5' : '4';
     @endphp
@@ -455,7 +461,8 @@
             <div class="label-cap" style="font-size: 9.5px; margin-bottom: 4px;">{{ $sectionNum }} · Lookup Management</div>
             <h3 class="serif" style="font-size: 19px; font-weight: 500; margin: 0; color: var(--ink);">Dropdown options</h3>
             <p style="font-size: 12.5px; color: var(--ink-3); margin: 6px 0 0 0; line-height: 1.55; max-width: 680px;">
-                Manage all dropdown options used across the system. Changes take effect immediately after saving. Deactivating an option hides it from new records without deleting historical data.
+                Choose a New Intake field by step, or search by field name or database key. Reload open forms after saving.
+                Manage addresses in <a href="#jh-locations">Location Management</a>. Hubs, staff and lawyers come from their active records.
             </p>
         </div>
 
@@ -471,55 +478,35 @@
         </div>
         @endif
 
-        {{-- Two-panel layout: group list (left) + options table (right) --}}
-        <div style="display: grid; grid-template-columns: 260px 1fr; gap: 14px; max-width: 1060px; align-items: start;">
-
-            {{-- ── Left panel: group list (URL-based — only group names loaded) ── --}}
-            <div style="border: 1px solid var(--rule); background: var(--paper); overflow: hidden; position: sticky; top: 16px;">
-
-                {{-- Search + New Group --}}
-                <div style="padding: 10px 12px; border-bottom: 1px solid var(--rule-2); display: flex; gap: 8px; align-items: center;">
-                    <input
-                        type="text"
-                        id="jh-lookup-search"
-                        placeholder="Search groups…"
-                        class="inp mono"
-                        style="flex: 1; font-size: 11px; padding: 5px 8px;"
-                        oninput="jhFilterLookupGroups(this.value)"
-                    />
-                    <button
-                        type="button"
-                        onclick="jhOpenModal('new-group')"
-                        style="padding: 5px 9px; background: var(--forest); color: var(--cream); border: none; cursor: pointer; font-size: 11px; font-family: inherit; white-space: nowrap; flex-shrink: 0;"
-                        title="Add new group"
-                    >+ Group</button>
+        <div class="lookup-layout">
+            <div class="lookup-groups">
+                <div class="lookup-tools">
+                    <input type="search" id="jh-lookup-search" placeholder="Search fields or keys" aria-label="Search groups" class="inp">
+                    <button type="button" class="btn-primary" onclick="jhOpenModal('new-group')" title="Add new group">+ Group</button>
                 </div>
-
-                {{-- Group list — AJAX loaded --}}
-                <div style="max-height: 520px; overflow-y: auto;" class="jh-scroll" id="lookup-group-list">
+                <div class="jh-scroll" id="lookup-group-list">
+                    @php $previousStep = null; @endphp
                     @foreach($lookupGroupKeys as $gk)
-                    <a href="#"
-                       data-group-link="{{ $gk }}"
-                       onclick="jhLoadLookupGroup('{{ $gk }}', this); return false;"
-                       style="width: 100%; text-align: left; padding: 9px 14px; border: none; cursor: pointer;
-                              font-family: inherit; font-size: 11.5px; display: block;
-                              border-bottom: 1px solid var(--rule-2); text-decoration: none;
-                              {{ $activeLookupGroup === $gk ? 'background: var(--forest); color: var(--cream); font-weight: 600;' : 'background: transparent; color: var(--ink-3);' }}"
-                    >{{ $gk }}</a>
+                        @php
+                            [$step, $translation] = \App\Models\Lookup::INTAKE_FIELDS[$gk] ?? [0, null];
+                            $field = $translation ? __($translation) : null;
+                        @endphp
+                        @if($step !== $previousStep)
+                            <div class="lookup-step" data-step="{{ $step }}">{{ $step ? "New Intake · Step $step" : 'Other groups' }}</div>
+                            @php $previousStep = $step; @endphp
+                        @endif
+                        <a href="{{ route('settings.index', ['lookup_group' => $gk]) }}#jh-lookup-manager"
+                           data-group-link="{{ $gk }}" data-step="{{ $step }}" @if($activeLookupGroup === $gk) aria-current="true" @endif>
+                            @if($field)<span>{{ $field }}</span>@endif
+                            <span class="mono" dir="ltr">{{ $gk }}</span>
+                        </a>
                     @endforeach
+                    <p id="lookup-no-group" hidden>No matching fields</p>
                 </div>
-
-                {{-- Group count --}}
-                <div style="padding: 8px 12px; border-top: 1px solid var(--rule-2); font-size: 10.5px; color: var(--ink-4);">
-                    {{ $lookupTotalGroups }} groups · {{ $lookupTotalOptions }} options total
-                </div>
+                <div class="lookup-count">{{ $lookupTotalGroups }} groups · {{ $lookupTotalOptions }} options</div>
             </div>
-
-            {{-- ── Right panel: AJAX-loaded options ──────────────────── --}}
-            <div id="lookup-right-panel">
-                <div style="padding: 48px 24px; text-align: center; color: var(--ink-4); border: 1px solid var(--rule); background: var(--paper);">
-                    <div style="font-size: 13px;">Select a group from the left to manage its options.</div>
-                </div>
+            <div id="lookup-right-panel" data-url="{{ route('lookups.options.json') }}">
+                <div class="lookup-empty">Select a field to see its options.</div>
             </div>
         </div>
     </div>
@@ -555,7 +542,6 @@
             </div>
         </form>
     </x-jh-modal>
-    @endif
     @endcan
 
     {{-- ═══════════════════════════════════════════════════════════════
@@ -660,7 +646,7 @@
     @can('lookups.manage')
     @if($locationData)
     @php $locSectionNum = $user->canSeeAllHubs() ? '6' : '5'; @endphp
-    <div style="margin-bottom: 32px; max-width: 920px;">
+    <div id="jh-locations" style="margin-bottom: 32px; max-width: 920px;">
         <div style="margin-bottom: 16px;">
             <div class="label-cap" style="font-size: 9.5px; margin-bottom: 4px;">{{ $locSectionNum }} &middot; Location Management</div>
             <h3 class="serif" style="font-size: 19px; font-weight: 500; margin: 0; color: var(--ink);">District, Taluka &amp; Union Council</h3>
@@ -1000,172 +986,4 @@
     </div>
 </div>
 
-{{-- ══ AJAX Lookup Group Loader ══ --}}
-<script>
-var _lookupCsrf = '{{ csrf_token() }}';
-var _lookupJsonUrl = '{{ route("lookups.options.json") }}';
-var _lookupStoreUrl = '{{ route("lookups.option.store") }}';
-var _lookupUpdateUrl = '/settings/lookups/options/';
-var _lookupToggleUrl = '/settings/lookups/options/';
-var _lookupDestroyUrl = '/settings/lookups/options/';
-
-function jhToggleLookupEdit(id) {
-    var row = document.getElementById('lookup-edit-' + id);
-    if (row) row.style.display = row.style.display === 'none' ? 'table-row' : 'none';
-}
-
-function jhLookupEscape(value) {
-    return String(value ?? '').replace(/[&<>"']/g, ch => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    })[ch]);
-}
-
-function jhLookupParentField(parents, selected = '') {
-    if (!parents) {
-        return '<input type="text" name="parent_value" value="' + jhLookupEscape(selected) + '" class="inp" style="width:100%;font-size:12px;">';
-    }
-    const select = document.createElement('select');
-    select.name = 'parent_value';
-    select.className = 'inp';
-    select.style.cssText = 'width:100%;min-width:0;font-size:12px;';
-    select.add(new Option('All primary pathways', ''));
-    for (const {value, label} of parents) {
-        select.add(new Option(label, value, value === selected));
-    }
-    if (selected && !parents.some(parent => parent.value === selected)) {
-        select.add(new Option(selected + ' (unavailable)', selected, true));
-    }
-    return select.outerHTML;
-}
-
-function jhLoadLookupGroup(groupKey, linkEl) {
-    // Highlight active link
-    document.querySelectorAll('#lookup-group-list a').forEach(function(a) {
-        a.style.background = 'transparent';
-        a.style.color = 'var(--ink-3)';
-        a.style.fontWeight = '400';
-    });
-    if (linkEl) {
-        linkEl.style.background = 'var(--forest)';
-        linkEl.style.color = 'var(--cream)';
-        linkEl.style.fontWeight = '600';
-    }
-
-    var panel = document.getElementById('lookup-right-panel');
-    panel.innerHTML = '<div style="padding:40px; text-align:center; color:var(--ink-4); font-size:12px;">Loading...</div>';
-
-    fetch(_lookupJsonUrl + '?group_key=' + encodeURIComponent(groupKey), { headers: { 'Accept': 'application/json' } })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-            var gk = jhLookupEscape(data.group_key);
-            var opts = data.options || [];
-            var html = '';
-
-            // Header + Add form
-            html += '<div style="background:var(--paper);border:1px solid var(--rule);padding:14px 16px;margin-bottom:10px;">';
-            html += '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">';
-            html += '<div><div class="mono" style="font-size:13px;font-weight:600;color:var(--ink);">' + gk + '</div>';
-            html += '<div style="font-size:11px;color:var(--ink-4);margin-top:2px;">' + data.active_count + ' active &middot; ' + data.inactive_count + ' inactive</div></div></div>';
-            html += '<details style="margin-top:4px;"><summary style="font-size:12px;color:var(--forest);cursor:pointer;font-weight:500;list-style:none;display:flex;align-items:center;gap:6px;">+ Add new option to this group</summary>';
-            html += '<form method="POST" action="' + _lookupStoreUrl + '" style="margin-top:10px;display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:8px;align-items:end;">';
-            html += '<input type="hidden" name="_token" value="' + _lookupCsrf + '">';
-            html += '<input type="hidden" name="group_key" value="' + gk + '">';
-            html += '<div><label style="font-size:10px;color:var(--ink-3);display:block;margin-bottom:4px;">Label *</label>';
-            html += '<input type="text" name="label" required placeholder="e.g. Land Dispute" class="inp" style="width:100%;font-size:12px;"></div>';
-            html += '<div><label style="font-size:10px;color:var(--ink-3);display:block;margin-bottom:4px;">Value (slug) *</label>';
-            html += '<input type="text" name="value" required placeholder="e.g. land-dispute" class="inp mono" style="width:100%;font-size:12px;"></div>';
-            html += '<div style="min-width:0"><label style="font-size:10px;color:var(--ink-3);display:block;margin-bottom:4px;">' + (data.parents ? 'Primary pathway' : 'Parent (optional)') + '</label>';
-            html += jhLookupParentField(data.parents) + '</div>';
-            html += '<button type="submit" class="btn-primary" style="padding:7px 16px;font-size:12px;white-space:nowrap;height:fit-content;">Add</button>';
-            html += '</form></details></div>';
-
-            // Options table
-            html += '<div style="border:1px solid var(--rule);background:var(--paper);">';
-            html += '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead>';
-            html += '<tr style="border-bottom:1px solid var(--rule);">';
-            var ths = ['Order', 'Label', 'Value', 'Parent', 'Status', ''];
-            var thWidths = ['60px', '', '140px', '110px', '80px', '80px'];
-            ths.forEach(function(t, i) {
-                html += '<th style="padding:9px 12px;text-align:' + (t === 'Status' ? 'center' : 'left') + ';font-size:9.5px;letter-spacing:0.06em;text-transform:uppercase;color:var(--ink-3);font-weight:600;' + (thWidths[i] ? 'width:' + thWidths[i] + ';' : '') + '">' + t + '</th>';
-            });
-            html += '</tr></thead><tbody>';
-
-            if (opts.length === 0) {
-                html += '</tbody></table><div style="padding:20px;text-align:center;color:var(--ink-4);font-size:12px;">No options in this group yet.</div>';
-            } else {
-                opts.forEach(function(o) {
-                    var label = jhLookupEscape(o.label || o.value);
-                    var value = jhLookupEscape(o.value);
-                    var active = o.is_active ? true : false;
-                    var statusBadge = active
-                        ? '<span style="font-size:9.5px;font-weight:600;letter-spacing:0.04em;padding:2px 7px;background:rgba(74,122,92,0.14);color:var(--moss);text-transform:uppercase;">Active</span>'
-                        : '<span style="font-size:9.5px;font-weight:600;letter-spacing:0.04em;padding:2px 7px;background:rgba(138,46,29,0.10);color:var(--burgundy);text-transform:uppercase;">Off</span>';
-                    var parentCell = o.parent_value
-                        ? '<span class="mono" style="font-size:10.5px;color:var(--ink-4);background:var(--parchment);padding:2px 6px;border:1px solid var(--rule-2);">' + jhLookupEscape(o.parent_value) + '</span>'
-                        : '<span style="color:var(--ink-4);font-size:11px;">&mdash;</span>';
-                    var labelStyle = !active ? 'opacity:0.45;text-decoration:line-through;' : '';
-
-                    html += '<tr style="border-bottom:1px solid var(--rule-2);">';
-                    html += '<td style="padding:9px 12px;text-align:center;"><span class="mono" style="font-size:11.5px;color:var(--ink-3);">' + o.sort_order + '</span></td>';
-                    html += '<td style="padding:9px 12px;font-size:12.5px;color:var(--ink);' + labelStyle + '">' + label + '</td>';
-                    html += '<td style="padding:9px 12px;"><span class="mono" style="font-size:11px;color:var(--ink-3);">' + value + '</span></td>';
-                    html += '<td style="padding:9px 12px;">' + parentCell + '</td>';
-                    html += '<td style="padding:9px 12px;text-align:center;">' + statusBadge + '</td>';
-
-                    // Actions
-                    html += '<td style="padding:8px 12px;text-align:right;white-space:nowrap;">';
-                    // Edit
-                    html += '<button type="button" title="Edit" onclick="jhToggleLookupEdit(' + o.id + ')" style="padding:4px 8px;background:transparent;border:1px solid var(--rule-2);cursor:pointer;font-family:inherit;font-size:11px;color:var(--forest);">&#x270E;</button> ';
-                    // Toggle
-                    html += '<form method="POST" action="' + _lookupToggleUrl + o.id + '/toggle" style="display:inline;">';
-                    html += '<input type="hidden" name="_token" value="' + _lookupCsrf + '">';
-                    html += '<button type="submit" title="' + (active ? 'Deactivate' : 'Activate') + '" style="padding:4px 8px;background:transparent;border:1px solid var(--rule-2);cursor:pointer;font-family:inherit;font-size:11px;' + (active ? 'color:var(--ochre);' : 'color:var(--moss);') + '">';
-                    html += active ? '&#x1F6AB;' : '&#x2705;';
-                    html += '</button></form> ';
-                    // Delete
-                    html += '<form method="POST" action="' + _lookupDestroyUrl + o.id + '" style="display:inline;" onsubmit="return confirm(\'Delete this option?\');">';
-                    html += '<input type="hidden" name="_token" value="' + _lookupCsrf + '">';
-                    html += '<input type="hidden" name="_method" value="DELETE">';
-                    html += '<button type="submit" title="Delete" style="padding:4px 8px;background:transparent;border:1px solid var(--rule-2);cursor:pointer;color:var(--burgundy);font-family:inherit;font-size:11px;">&#x1F5D1;</button>';
-                    html += '</form>';
-                    html += '</td></tr>';
-
-                    // Inline edit row (hidden by default)
-                    html += '<tr id="lookup-edit-' + o.id + '" style="display:none;background:var(--parchment);border-bottom:1px solid var(--rule-2);">';
-                    html += '<td colspan="6" style="padding:10px 12px;">';
-                    html += '<form method="POST" action="' + _lookupUpdateUrl + o.id + '" style="display:grid;grid-template-columns:60px 1fr 1fr 1fr auto;gap:8px;align-items:end;">';
-                    html += '<input type="hidden" name="_token" value="' + _lookupCsrf + '">';
-                    html += '<input type="hidden" name="_method" value="PATCH">';
-                    html += '<div><label style="font-size:9px;color:var(--ink-3);display:block;margin-bottom:3px;">Order</label>';
-                    html += '<input type="number" name="sort_order" value="' + o.sort_order + '" min="0" max="9999" required class="inp mono" style="width:100%;font-size:11px;padding:5px 6px;"></div>';
-                    html += '<div><label style="font-size:9px;color:var(--ink-3);display:block;margin-bottom:3px;">Label *</label>';
-                    html += '<input type="text" name="label" value="' + label + '" required class="inp" style="width:100%;font-size:11px;padding:5px 8px;"></div>';
-                    html += '<div><label style="font-size:9px;color:var(--ink-3);display:block;margin-bottom:3px;">Value</label>';
-                    html += '<input type="text" value="' + value + '" disabled class="inp mono" style="width:100%;font-size:11px;padding:5px 8px;opacity:0.5;" title="Value cannot be changed"></div>';
-                    html += '<div><label style="font-size:9px;color:var(--ink-3);display:block;margin-bottom:3px;">Parent</label>';
-                    html += jhLookupParentField(data.parents, o.selected_parent ?? o.parent_value ?? '') + '</div>';
-                    html += '<div style="display:flex;gap:4px;">';
-                    html += '<button type="submit" class="btn-primary" style="padding:5px 12px;font-size:11px;">Save</button>';
-                    html += '<button type="button" onclick="jhToggleLookupEdit(' + o.id + ')" style="padding:5px 10px;font-size:11px;background:transparent;border:1px solid var(--rule-2);cursor:pointer;color:var(--ink-3);">Cancel</button>';
-                    html += '</div></form></td></tr>';
-                });
-                html += '</tbody></table>';
-            }
-            html += '</div>';
-
-            panel.innerHTML = html;
-        })
-        .catch(function() {
-            panel.innerHTML = '<div style="padding:40px;text-align:center;color:var(--burgundy);font-size:12px;">Failed to load group options.</div>';
-        });
-}
-
-// Auto-load if there was already an active group (from URL param on page load)
-@if($activeLookupGroup)
-document.addEventListener('DOMContentLoaded', function() {
-    var link = document.querySelector('[data-group-link="{{ $activeLookupGroup }}"]');
-    jhLoadLookupGroup('{{ $activeLookupGroup }}', link);
-});
-@endif
-</script>
 </x-layouts.app>

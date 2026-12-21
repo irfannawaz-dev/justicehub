@@ -3,14 +3,12 @@
 namespace App\Support;
 
 use App\Models\Lookup;
-use App\Models\Partner;
 use Illuminate\Support\Str;
 
 class PathwayOptions
 {
-    private const ADR = 'ADR / Dispute Resolution Support';
-    private const GOVERNMENT = 'Government Department / Public Institution';
-    private const NGO = 'Civil Society / NGO / CSO / NPO';
+    public const GOVERNMENT = 'Government Department / Public Institution';
+    public const NGO = 'Civil Society / NGO / CSO / NPO';
 
     public static function parentKey(string $value): string
     {
@@ -20,65 +18,69 @@ class PathwayOptions
         return match ($key) {
             'legal advise / consultation' => 'legal advice / consultation',
             'representation in court' => 'court representation',
+            'provincial ombudsman / mohtasib' => 'provincial ombudsman',
+            'federal ombudsman / mohtasib' => 'federal ombudsman',
             default => $key,
         };
     }
 
+    // Keep the named forTransfer argument used by the existing case view.
     /** @return array<string, list<array{value: string, label: string}>> */
     public static function byPathway(bool $forTransfer = false): array
     {
         $rows = Lookup::where('group_key', 'intake.pathway_specific')
+            ->where('is_active', true)
             ->orderBy('sort_order')->orderBy('id')
-            ->get(['parent_value', 'value', 'label', 'is_active']);
-
-        $categories = ['ADR', 'Mediation', 'Legal Aid', 'Government'];
-        if ($forTransfer) {
-            $categories[] = 'NGO';
-        }
-        $partners = Partner::whereIn('category', $categories)
-            ->orderBy('name')->get(['name', 'category']);
-
-        $extras = [
-            self::ADR => $partners->whereIn('category', ['ADR', 'Mediation', 'Legal Aid'])->pluck('name'),
-            self::GOVERNMENT => $partners->where('category', 'Government')->pluck('name'),
-        ];
-        // Intake has a separate organisation field. Transfers use the specific dropdown.
-        if ($forTransfer) {
-            $extras[self::NGO] = $partners->where('category', 'NGO')->pluck('name');
-        }
+            ->get(['parent_value', 'value', 'label']);
 
         // A blank parent means the option is shared by every primary pathway.
         $parentKeys = $rows->map(fn ($row) => filled($row->parent_value) ? self::parentKey($row->parent_value) : null);
         $result = [];
         foreach (Lookup::getOptions('intake.assigned_pathway') as $primary) {
-            $parent = $primary['value'];
-            $key = self::parentKey($parent);
+            $key = self::parentKey($primary['value']);
             $options = [];
-            $configured = [];
             foreach ($rows as $index => $row) {
                 if ($parentKeys[$index] !== null && $parentKeys[$index] !== $key) {
                     continue;
                 }
-                $configured[$row->value] = true;
-                if ($row->is_active) {
-                    $options[$row->value] = [
-                        'value' => $row->value,
-                        'label' => filled($row->label) ? $row->label : $row->value,
-                    ];
-                }
+                $options[$row->value] = [
+                    'value' => $row->value,
+                    'label' => filled($row->label) ? $row->label : $row->value,
+                ];
             }
-
-            // A deactivated lookup must stay hidden even if a partner has the same name.
-            if (isset($extras[$parent])) {
-                foreach ($extras[$parent]->push('Other') as $name) {
-                    if (! isset($configured[$name])) {
-                        $options[$name] = ['value' => $name, 'label' => $name];
-                    }
-                }
-            }
-            $result[$parent] = array_values($options);
+            $result[$primary['value']] = array_values($options);
         }
 
         return $result;
+    }
+
+    public static function complaintDepartments(): array
+    {
+        $departments = [];
+        foreach (Lookup::where('group_key', 'intake.complaint_department')->where('is_active', true)
+            ->orderBy('sort_order')->orderBy('id')->get() as $row) {
+            // Group aliases before inserting so edits to sort order apply to both lists.
+            $parent = match (self::parentKey($row->parent_value ?? '')) {
+                'provincial ombudsman' => 'Provincial Ombudsman',
+                'federal ombudsman' => 'Federal Ombudsman',
+                default => $row->parent_value ?: '__all__',
+            };
+            $departments[$parent][$row->value] = $row->label ?: $row->value;
+        }
+        // ADR and Government use different labels for the same two offices.
+        foreach (['Provincial Ombudsman', 'Federal Ombudsman'] as $office) {
+            $departments[$office.' / Mohtasib'] = $departments[$office] ?? [];
+        }
+        return $departments;
+    }
+
+    public static function departmentsFor(string $specific): array
+    {
+        if (!preg_match('/ombudsman|mohtasib/i', $specific)) {
+            return [];
+        }
+        $departments = self::complaintDepartments();
+
+        return ($departments[$specific] ?? []) + ($departments['__all__'] ?? []);
     }
 }

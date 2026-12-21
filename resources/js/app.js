@@ -1,3 +1,4 @@
+import '../css/settings.css';
 import './bootstrap';        // Laravel's axios bootstrap
 import * as bootstrap from 'bootstrap';  // Bootstrap 5 JS (dropdowns, modals, tooltips, etc.)
 window.bootstrap = bootstrap;
@@ -475,61 +476,142 @@ function jhInitGlobalSearch() {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Lookup management (settings page)
-// Groups are now URL-based — clicking a group navigates to ?lookup_group=xxx
-// Only the selected group's options are rendered in the DOM (fast page load)
-// ─────────────────────────────────────────────────────────────
-
-// Client-side search filter for group names in the left panel
-function jhFilterLookupGroups(q) {
-    document.querySelectorAll('[data-group-link]').forEach(function(link) {
-        link.style.display = link.dataset.groupLink.toLowerCase().includes(q.toLowerCase()) ? '' : 'none';
-    });
-}
-
+// Settings uses the same group keys as the intake form.
 function jhInitLookups() {
-    const container = document.getElementById('jh-lookup-manager');
-    if (!container) return;
+    const manager = document.getElementById('jh-lookup-manager');
+    if (!manager) return;
+    const panel = manager.querySelector('#lookup-right-panel');
+    const links = [...manager.querySelectorAll('[data-group-link]')];
+    const groupSearch = manager.querySelector('#jh-lookup-search');
+    const url = new URL(location.href);
+    const put = (key, value) => {
+        if (value) url.searchParams.set(key, value);
+        else url.searchParams.delete(key);
+        url.hash = manager.id;
+        history.replaceState(history.state, '', url);
+    };
 
-    // Edit row toggle for options table
-    function openEditRow(row) {
-        const ef = row.querySelector('[data-edit-form]');
-        const sc = row.querySelector('[data-status-cell]');
-        const ac = row.querySelector('[data-action-cell]');
-        if (ef) ef.style.display = '';
-        row.querySelectorAll('[data-read-view]').forEach(el => el.style.display = 'none');
-        if (sc) sc.style.display = 'none';
-        if (ac) ac.style.display = 'none';
-    }
-    function closeEditRow(row) {
-        const ef = row.querySelector('[data-edit-form]');
-        const sc = row.querySelector('[data-status-cell]');
-        const ac = row.querySelector('[data-action-cell]');
-        if (ef) ef.style.display = 'none';
-        row.querySelectorAll('[data-read-view]').forEach(el => el.style.display = '');
-        if (sc) sc.style.display = '';
-        if (ac) ac.style.display = '';
-    }
-
-    container.querySelectorAll('[data-edit-btn]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const row = btn.closest('[data-edit-row]');
-            if (row) openEditRow(row);
-        });
-    });
-    container.querySelectorAll('[data-cancel-edit]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const row = btn.closest('[data-edit-row]');
-            if (row) closeEditRow(row);
-        });
+    groupSearch.addEventListener('input', () => {
+        const query = groupSearch.value.trim().toLowerCase();
+        const visible = new Set();
+        for (const link of links) {
+            link.hidden = !link.textContent.toLowerCase().includes(query);
+            if (!link.hidden) visible.add(link.dataset.step);
+        }
+        for (const heading of manager.querySelectorAll('.lookup-step')) heading.hidden = !visible.has(heading.dataset.step);
+        manager.querySelector('#lookup-no-group').hidden = visible.size > 0;
     });
 
-    // Scroll active group into view in left panel
-    const activeLink = container.querySelector('[data-group-link][style*="var(--forest)"]');
-    if (activeLink) activeLink.scrollIntoView({ block: 'nearest' });
+    function bindPanel() {
+        const filter = panel.querySelector('#lookup-parent-filter');
+        const search = panel.querySelector('#lookup-option-search');
+        const add = panel.querySelector('#lookup-add');
+        const edit = panel.querySelector('#lookup-edit');
+        const form = edit.querySelector('form');
+        const rows = [...panel.querySelectorAll('[data-option]')];
+        const refresh = () => {
+            const query = search.value.trim().toLowerCase();
+            let count = 0, active = 0;
+            for (const row of rows) {
+                const d = row.dataset;
+                row.hidden = Boolean(filter?.value && d.parent && filter.value !== d.parent)
+                    || ![d.label, d.value].some(s => s.toLowerCase().includes(query));
+                if (!row.hidden) {
+                    count++;
+                    if (d.active === '1') active++;
+                }
+            }
+            edit.hidden = true;
+            panel.querySelector('#lookup-option-count').textContent = active + ' active / ' + count + ' shown';
+            panel.querySelector('.lookup-empty').hidden = count > 0;
+            panel.querySelector('.lookup-list').scrollTop = 0;
+        };
+        if (filter) {
+            const parent = url.searchParams.get('lookup_parent');
+            if (parent && Array.from(filter.options).some(o => o.value === parent)) filter.value = parent;
+            add.elements.parent_value.value = filter.value;
+            filter.addEventListener('change', () => {
+                add.elements.parent_value.value = filter.value;
+                put('lookup_parent', filter.value);
+                refresh();
+            });
+            for (const editor of [add, form]) {
+                editor.addEventListener('submit', () => {
+                    if (filter.value) put('lookup_parent', editor.elements.parent_value.value);
+                });
+            }
+        }
+        search.addEventListener('input', refresh);
+        refresh();
+        form.querySelector('[data-cancel]').onclick = () => { edit.hidden = true; };
+        for (const row of rows) {
+            const d = row.dataset;
+            row.querySelector('[data-edit]').onclick = () => {
+                const wasOpen = !edit.hidden && edit.previousElementSibling === row;
+                edit.hidden = wasOpen;
+                if (wasOpen) return;
+                row.after(edit);
+                form.action = d.action;
+                form.elements.label.value = d.label;
+                form.elements.sort_order.value = d.order;
+                form.querySelector('.lookup-original span').textContent = d.value;
+                const parent = form.elements.parent_value;
+                if (parent?.options) {
+                    parent.querySelector('[data-retired]')?.remove();
+                    if (d.parent && !Array.from(parent.options).some(o => o.value === d.parent)) {
+                        const option = new Option(d.parent + ' (unavailable)', d.parent);
+                        option.dataset.retired = 'true';
+                        parent.add(option);
+                    }
+                }
+                if (parent) parent.value = d.parent;
+                form.elements.label.focus({ preventScroll: true });
+                edit.scrollIntoView({ block: 'nearest' });
+            };
+            const remove = row.querySelector('[data-delete]');
+            if (remove) remove.onsubmit = () => confirm('Delete “' + d.label + '” from this group?');
+        }
+    }
+
+    let pending;
+    async function load(link) {
+        pending?.abort();
+        const controller = pending = new AbortController();
+        const key = link.dataset.groupLink;
+        for (const item of links) item.removeAttribute('aria-current');
+        link.setAttribute('aria-current', 'true');
+        if (url.searchParams.get('lookup_group') !== key) url.searchParams.delete('lookup_parent');
+        put('lookup_group', key);
+        const target = new URL(panel.dataset.url);
+        target.searchParams.set('group_key', key);
+        target.searchParams.set('panel', '1');
+        panel.textContent = 'Loading options…';
+        try {
+            const response = await fetch(target, {signal: controller.signal});
+            if (!response.ok || response.redirected) throw new Error('Lookup request failed');
+            const html = await response.text();
+            if (controller.signal.aborted) return;
+            panel.innerHTML = html;
+            bindPanel();
+        } catch (error) {
+            if (!controller.signal.aborted) panel.textContent = 'Could not load options. Select the group to retry or refresh your session.';
+        }
+    }
+    for (const link of links) {
+        link.addEventListener('click', event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+            event.preventDefault();
+            load(link);
+        });
+    }
+    const current = links.find(link => link.getAttribute('aria-current'));
+    if (current) {
+        load(current);
+        current.scrollIntoView({block: 'nearest'});
+        manager.scrollIntoView({block: 'start'});
+    }
 }
 
-// ─────────────────────────────────────────────────────────────
 // Intake wizard (vanilla JS)
 // ─────────────────────────────────────────────────────────────
 function jhInitIntakeWizard() {
@@ -567,6 +649,7 @@ function jhInitIntakeWizard() {
         try { sessionStorage.removeItem(DRAFT_KEY); } catch (_) {}
     }
 
+    const consent = form.querySelector('[name="consent"]');
     const pathwaySpecificMap = new Map(Object.entries(window._pathwaySpecificOptions || {}));
 
     function getVal(name) {
@@ -599,7 +682,7 @@ function jhInitIntakeWizard() {
     function canContinue() {
         if (step === 1) {
             if (!getVal('hubLocation') || !getVal('staffReceiving') || !getVal('consent')) return false;
-            if (getVal('consent') === "No, I don't" && !getVal('noConsentReason')) return false;
+            if (getVal('consent') === consent.dataset.declined && !getVal('noConsentReason')) return false;
             return true;
         }
         if (step === 2) {
@@ -621,7 +704,9 @@ function jhInitIntakeWizard() {
             if (!pw) return false;
             if (pathwaySpecificMap.get(pw)?.length && !getVal('pathwaySpecific')) return false;
             if (['Court Representation', 'Representation in Court'].includes(pw) && getVal('pathwaySpecific') === 'Justice Hub Lawyer' && !getVal('assignedLawyer')) return false;
-            if (pw === 'Civil Society / NGO / CSO / NPO' && !getVal('pathwayNgoName')) return false;
+            if (pw === 'Civil Society / NGO / CSO / NPO' && form.elements.pathwayNgoName && !getVal('pathwayNgoName')) return false;
+            const department = document.getElementById('complaintDepartment');
+            if (department.required && !department.value) return false;
             if (pw === 'Other' && !getVal('pathwayOtherDetails')) return false;
             return true;
         }
@@ -679,7 +764,7 @@ function jhInitIntakeWizard() {
     }
 
     // Wire up all conditional fields
-    toggleConditional('consent', "No, I don't", 'intake-no-consent-box');
+    toggleConditional('consent', consent.dataset.declined, 'intake-no-consent-box');
     toggleConditional('heardAboutUs', 'Other - please specify', 'intake-other-source-box');
     toggleConditional('heardAboutUs', 'Paralegal', 'intake-paralegal-box');
     toggleConditional('heardAboutUs', 'NGO / CSO / NPO', 'intake-ngo-box');
@@ -704,24 +789,17 @@ function jhInitIntakeWizard() {
         const sp  = getVal('pathwaySpecific');
         const box = document.getElementById('intake-pw-complaint-dept-box');
         if (!box) return;
-        const show = sp && (sp.toLowerCase().includes('ombudsman') || sp.toLowerCase().includes('mohtasib'));
-        box.style.display = show ? '' : 'none';
         var sel = box.querySelector('select');
         if (!sel) return;
-        sel.required = show;
-        if (!show) { sel.value = ''; return; }
-
-        // Populate options filtered by parent_value matching specific pathway
-        const depts = (typeof _complaintDepts !== 'undefined') ? _complaintDepts : {};
-        const current = sel.value;
-        let opts = [];
-        // Older lookup rows use the shorter name for the same department list.
-        const parent = sp === 'Provincial Ombudsman' && !depts[sp] ? 'Provincial Ombudsman / Mohtasib' : sp;
-        if (depts[parent]) opts = Object.entries(depts[parent]);
-        // Also include options with no parent (__all__) — shared across all
-        if (depts['__all__']) {
-            opts = opts.concat(Object.entries(depts['__all__']));
-        }
+        const depts = window._complaintDepts || {};
+        const opts = /ombudsman|mohtasib/i.test(sp)
+            ? new Map([...Object.entries(depts[sp] || {}), ...Object.entries(depts.__all__ || {})])
+            : new Map();
+        const current = sel.dataset.parent === sp ? sel.value : '';
+        sel.dataset.parent = sp;
+        box.style.display = opts.size ? '' : 'none';
+        sel.required = opts.size > 0;
+        sel.disabled = opts.size === 0;
         sel.options.length = 1;
         for (const [value, label] of opts) {
             sel.add(new Option(label, value, false, value === current));
@@ -760,6 +838,8 @@ function jhInitIntakeWizard() {
             updateCoordinatorBox();
         });
         updatePathwaySpecificOptions(pathwaySpecificSel.dataset.selected);
+        const department = document.getElementById('complaintDepartment');
+        if (department.dataset.selected) department.value = department.dataset.selected;
         updateCoordinatorBox();
     }
 

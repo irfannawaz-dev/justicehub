@@ -120,9 +120,12 @@
                     <label style="display: block; margin-bottom: 6px; font-size: 10px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3);">
                         {{ __('intake.consent') }} <span style="color: var(--burgundy);"> *</span>
                     </label>
-                    <select name="consent" class="inp" required>
-                        <option value="Yes, I consent">{{ __('intake.consent_yes') }}</option>
-                        <option value="No, I don't">{{ __('intake.consent_no') }}</option>
+                    <select name="consent" class="inp" required data-declined="{{ \App\Models\Lookup::CONSENT_NO }}">
+                        @foreach(\App\Models\Lookup::selectOptions('intake.consent') as $value => $label)
+                            <option value="{{ $value }}" @selected(old('consent', \App\Models\Lookup::CONSENT_YES) === $value)>
+                                {{ $label === $value ? __($value === \App\Models\Lookup::CONSENT_YES ? 'intake.consent_yes' : 'intake.consent_no') : $label }}
+                            </option>
+                        @endforeach
                     </select>
                 </div>
                 <div id="intake-no-consent-box" style="display:none; margin-top: 12px;">
@@ -279,7 +282,7 @@
                     <label for="complaintDepartment" style="display: block; margin-bottom: 6px; font-size: 10px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3);">
                         {{ __('intake.complaint_dept') }} <span style="color: var(--burgundy);"> *</span>
                     </label>
-                    <select name="complaintDepartment" id="complaintDepartment" class="inp">
+                    <select name="complaintDepartment" id="complaintDepartment" class="inp" data-selected="{{ is_string(old('complaintDepartment')) ? old('complaintDepartment') : '' }}">
                         <option value="">Select...</option>
                     </select>
                 </div>
@@ -312,18 +315,20 @@
                 </div>
 
                 {{-- NGO --}}
+                @if($ngoPartners)
                 <div id="intake-pw-ngo-box" style="display:none; margin-top: 12px;">
                     <div>
                         <label class="jh-field-label">Specific Organisation / NGO *</label>
                         <select name="pathwayNgoName" class="inp" style="width:100%; font-size:13px; box-sizing:border-box;">
                             <option value="">— Select organisation —</option>
                             @foreach($ngoPartners as $ngo)
-                                <option value="{{ $ngo }}" @selected(old('pathwayNgoName') === $ngo)>{{ $ngo }}</option>
+                                <option value="{{ $ngo['value'] }}" @selected(old('pathwayNgoName') === $ngo['value'])>{{ $ngo['label'] }}</option>
                             @endforeach
-                            <option value="Other">Other</option>
                         </select>
                     </div>
                 </div>
+
+                @endif
 
                 {{-- Other --}}
                 <div id="intake-pw-other-box" style="display:none; margin-top: 12px;">
@@ -408,7 +413,7 @@ var _locHubDistricts = @json($hubDistricts);
 var _locData = @json($locationData);
 var _hubCoordinators = @json($hubCoordinators);
 var _pathwaySpecificOptions = {{ Js::from($pathwayOptions) }};
-var _complaintDepts = @json($complaintDepts);
+var _complaintDepts = {{ Js::from($complaintDepts) }};
 
 // ── Cascade function (global, always available for onchange) ──
 function intakeLocationCascade(level) {
