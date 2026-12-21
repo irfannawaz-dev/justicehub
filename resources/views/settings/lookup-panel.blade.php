@@ -31,6 +31,9 @@
         @case('intake.hub_location')
             <p>New Intake reads active hubs, staff and user records directly. Changes to this list do not change assignments.</p>
             @break
+        @case('intake.unavailable_reason')
+            <p>These reasons appear when the CNIC or primary contact number is unavailable. Both fields use the same list.</p>
+            @break
         @case('intake.consent')
             <p>You can edit the wording and order. Keep the meaning of each consent choice unchanged.</p>
             @break

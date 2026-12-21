@@ -97,7 +97,13 @@ class IntakeController extends Controller
         $needsLawyer = in_array($request->assignedPathway, CaseRecord::COURT_PATHWAYS, true)
             && $request->pathwaySpecific === 'Justice Hub Lawyer';
         $showLawyer = $needsLawyer || ($request->assignedPathway === 'Legal Advice / Consultation' && $request->pathwaySpecific === 'Justice Hub Lawyer');
-        $request->validate([
+        $reasons = Lookup::selectOptions('intake.unavailable_reason');
+        $reasonRule = ['bail', 'required', 'string', function ($attribute, $code, $fail) use ($reasons) {
+            if (!isset($reasons[$code])) {
+                $fail(__('validation.in', ['attribute' => $attribute]));
+            }
+        }];
+        $validated = $request->validate([
             'hubLocation'       => ['required', 'string', Rule::exists('hubs', 'id')->where('is_active', true)],
             'staffReceiving'    => ['required', 'string', Rule::in($staffNames)],
             'consent'           => ['required', 'string', Lookup::activeRule('intake.consent')],
@@ -121,6 +127,8 @@ class IntakeController extends Controller
             'disabilityStatus'  => ['required', 'string', Lookup::activeRule('intake.disability_status')],
             'cnicUnknownChk'    => 'sometimes|accepted',
             'contactUnknownChk' => 'sometimes|accepted',
+            'cnicUnavailableReason' => $request->boolean('cnicUnknownChk') ? $reasonRule : 'exclude',
+            'contactUnavailableReason' => $request->boolean('contactUnknownChk') ? $reasonRule : 'exclude',
             'cnic'              => $request->boolean('cnicUnknownChk') ? 'prohibited' : 'nullable|string|digits:13',
             'primaryContact'    => $request->boolean('contactUnknownChk') ? 'prohibited' : 'required|string|digits:11',
             'alternativeContact' => 'nullable|string|digits:11',
@@ -164,6 +172,14 @@ class IntakeController extends Controller
         }
         if ($showLawyer && $request->filled('assignedLawyer')) {
             $details['intake_lawyer_id'] = (int) $request->assignedLawyer;
+        }
+        // Keep the code and the label shown at intake, even if Settings changes later.
+        foreach (['cnic', 'contact'] as $field) {
+            $code = $validated[$field.'UnavailableReason'] ?? null;
+            if ($code !== null) {
+                $details[$field.'_unavailable_reason'] = $code;
+                $details[$field.'_unavailable_reason_label'] = $reasons[$code];
+            }
         }
         $details = array_filter($details, fn ($value) => filled($value));
 

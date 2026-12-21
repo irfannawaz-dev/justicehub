@@ -113,6 +113,8 @@ class CasesExport implements FromQuery, ShouldAutoSize, WithColumnFormatting, Wi
         'Paralegal Name',
         'Preferred Language Other',
         'Intake Lawyer ID',
+        'CNIC Unavailable Reason',
+        'Primary Contact Unavailable Reason',
     ];
 
     public function __construct(private array $filters = []) {}
@@ -325,6 +327,8 @@ class CasesExport implements FromQuery, ShouldAutoSize, WithColumnFormatting, Wi
             data_get($case->meta, 'paralegal_name'),
             data_get($case->meta, 'language_other'),
             data_get($case->meta, 'intake_lawyer_id'),
+            data_get($case->meta, 'cnic_unavailable_reason_label'),
+            data_get($case->meta, 'contact_unavailable_reason_label'),
         ];
 
         return array_map([$this, 'escapeFormula'], $row);

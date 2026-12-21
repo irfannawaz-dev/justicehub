@@ -83,9 +83,83 @@ class FormValidationTest extends TestCase
         $this->assertSame('03101234567', $case->alternative_contact);
 
         unset($data['primaryContact']);
-        $this->post(route('intake.store'), ['cnicUnknownChk' => '1', 'contactUnknownChk' => '1'] + $data)
+        $this->post(route('intake.store'), [
+            'cnicUnknownChk' => '1', 'cnicUnavailableReason' => '999',
+            'contactUnknownChk' => '1', 'contactUnavailableReason' => '998',
+        ] + $data)
             ->assertSessionHasNoErrors()->assertRedirect(route('cases.index'));
         $this->assertDatabaseHas('cases', ['cnic' => null, 'cnic_hash' => null, 'primary_contact' => null]);
+        $case = CaseRecord::whereNull('primary_contact')->sole();
+        $this->assertSame('999', $case->meta['cnic_unavailable_reason']);
+        $this->assertSame('998', $case->meta['contact_unavailable_reason']);
+        $this->get(route('cases.show', $case))->assertOk()->assertSee("Don't know")->assertSee('Refused to answer');
+        $export = new \App\Exports\CasesExport();
+        $row = array_combine($export->headings(), $export->map($case));
+        $this->assertSame("Don't know", $row['CNIC Unavailable Reason']);
+        $this->assertSame('Refused to answer', $row['Primary Contact Unavailable Reason']);
+
+        $this->patch(route('cases.update-intake', $case), ['name' => $case->name, 'cnic' => '0123456789012'])
+            ->assertSessionHasNoErrors();
+        $this->assertArrayNotHasKey('cnic_unavailable_reason', $case->refresh()->meta);
+        $this->assertArrayNotHasKey('cnic_unavailable_reason_label', $case->meta);
+        $this->assertSame('998', $case->meta['contact_unavailable_reason']);
+        $this->patch(route('cases.update-intake', $case), ['name' => $case->name, 'primary_contact' => '03001234567'])
+            ->assertSessionHasNoErrors();
+        $this->assertArrayNotHasKey('contact_unavailable_reason', $case->refresh()->meta);
+        $this->assertArrayNotHasKey('contact_unavailable_reason_label', $case->meta);
+    }
+
+    public function test_intake_requires_an_active_reason_for_each_unavailable_number(): void
+    {
+        $group = 'intake.unavailable_reason';
+        $this->assertSame([
+            999 => "Don't know", 998 => 'Refused to answer',
+            997 => 'Not applicable', 888 => 'Data not available',
+        ], Lookup::selectOptions($group));
+        $this->get(route('intake.create'))->assertOk()
+            ->assertSee('name="cnicUnavailableReason"', false)
+            ->assertSee('name="contactUnavailableReason"', false)
+            ->assertSee('-- Select reason --');
+        $data = ['cnicUnknownChk' => 'on', 'contactUnknownChk' => '1'] + $this->validIntakeData();
+        unset($data['primaryContact']);
+        foreach ([[], ['cnicUnavailableReason' => '0999', 'contactUnavailableReason' => 'unknown']] as $input) {
+            $this->post(route('intake.store'), $input + $data)
+                ->assertSessionHasErrors(['cnicUnavailableReason', 'contactUnavailableReason']);
+        }
+        $reason = Lookup::where('group_key', $group)->where('value', '997')->sole();
+        $this->post(route('lookups.option.toggle', $reason))->assertSessionHasNoErrors();
+        $this->post(route('intake.store'), ['cnicUnavailableReason' => '997', 'contactUnavailableReason' => '888'] + $data)
+            ->assertSessionHasErrors('cnicUnavailableReason')->assertSessionDoesntHaveErrors('contactUnavailableReason');
+        $this->assertDatabaseCount('cases', 0);
+    }
+
+    public function test_intake_reasons_are_independent_and_use_the_settings_label_at_registration(): void
+    {
+        Mail::fake();
+        Notification::fake();
+        $group = 'intake.unavailable_reason';
+        $reason = Lookup::where('group_key', $group)->where('value', '888')->sole();
+        $this->patch(route('lookups.option.update', $reason), ['label' => 'No data recorded', 'sort_order' => 4])
+            ->assertSessionHasNoErrors();
+        $this->get(route('intake.create'))->assertOk()->assertSee('No data recorded');
+        $data = $this->validIntakeData();
+        $this->post(route('intake.store'), [
+            'cnicUnknownChk' => '1', 'cnicUnavailableReason' => '888', 'contactUnavailableReason' => '998',
+        ] + $data)->assertSessionHasNoErrors();
+        $case = CaseRecord::sole();
+        $this->assertSame('03001234567', $case->primary_contact);
+        $this->assertArrayNotHasKey('contact_unavailable_reason', $case->meta);
+        $this->delete(route('lookups.option.destroy', $reason))->assertSessionHasNoErrors();
+        $this->assertSame('No data recorded', $case->refresh()->meta['cnic_unavailable_reason_label']);
+        unset($data['primaryContact']);
+        $this->post(route('intake.store'), [
+            'contactUnknownChk' => '1', 'contactUnavailableReason' => '997', 'cnic' => '0123456789012',
+            'cnicUnavailableReason' => '888',
+        ] + $data)->assertSessionHasNoErrors();
+        $second = CaseRecord::whereNull('primary_contact')->sole();
+        $this->assertSame('0123456789012', $second->cnic);
+        $this->assertArrayNotHasKey('cnic_unavailable_reason', $second->meta);
+        $this->assertSame('Not applicable', $second->meta['contact_unavailable_reason_label']);
     }
 
     public function test_intake_edit_validates_changed_numbers_and_preserves_legacy_formatting(): void

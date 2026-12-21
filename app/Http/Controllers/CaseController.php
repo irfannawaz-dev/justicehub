@@ -1200,6 +1200,12 @@ class CaseController extends Controller
         ]);
 
         $meta = $case->meta ?? [];
+        if (filled($data['cnic'] ?? null)) {
+            unset($meta['cnic_unavailable_reason'], $meta['cnic_unavailable_reason_label']);
+        }
+        if (filled($data['primary_contact'] ?? null)) {
+            unset($meta['contact_unavailable_reason'], $meta['contact_unavailable_reason_label']);
+        }
         if (array_key_exists('referral_source', $data)) {
             unset($meta['govt_referral_dept'], $meta['ngo_referral_org'], $meta['paralegal_name'], $meta['referral_source_other']);
         }

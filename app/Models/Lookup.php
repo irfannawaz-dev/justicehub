@@ -17,6 +17,7 @@ class Lookup extends Model
         'intake.referral_source' => [2, 'intake.heard_about'],
         'intake.ngo_referral' => [2, 'intake.ngo_referral'],
         'intake.govt_referral' => [2, 'intake.govt_referral'],
+        'intake.unavailable_reason' => [3, 'intake.unavailable_reasons'],
         'intake.gender' => [3, 'intake.gender'],
         'intake.marital_status' => [3, 'intake.marital_status'],
         'intake.religion' => [3, 'intake.religion'],

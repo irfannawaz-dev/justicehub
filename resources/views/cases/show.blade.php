@@ -479,11 +479,13 @@
                                 <div class="jh-intake-label">{{ __('cases.date_time_intake') }}</div>
                                 <div class="jh-intake-value">{{ $case->intake_date->format('M d, Y') }} {{ $case->intake_time ?? '' }}</div>
                             </div>
-                            @if($case->cnic)
+                            @if($case->cnic || filled(data_get($case->meta, 'cnic_unavailable_reason_label')))
                             <div class="jh-intake-row">
                                 <div class="jh-intake-label">CNIC</div>
                                 <div class="jh-intake-value" style="font-family: monospace; letter-spacing: 0.04em;">
-                                    @if(strlen($case->cnic) === 13)
+                                    @if(!$case->cnic)
+                                        <span style="color:var(--ink-3);">{{ __('intake.cnic_unavailable') }} — {{ $case->meta['cnic_unavailable_reason_label'] }}</span>
+                                    @elseif(strlen($case->cnic) === 13)
                                         {{ $case->cnic }}
                                     @else
                                         <span style="color:var(--burgundy); font-family:inherit; font-style:italic;">Not Available</span>
@@ -570,11 +572,13 @@
                                     @endif
                                 </div>
                             </div>
-                            @if($case->primary_contact)
+                            @if($case->primary_contact || filled(data_get($case->meta, 'contact_unavailable_reason_label')))
                             <div class="jh-intake-row">
                                 <div class="jh-intake-label">Phone Number</div>
                                 <div class="jh-intake-value" style="font-family:monospace; letter-spacing:0.04em;">
-                                    @if(strlen($case->primary_contact) >= 10)
+                                    @if(!$case->primary_contact)
+                                        <span style="color:var(--ink-3);">{{ __('intake.phone_unavailable') }} — {{ $case->meta['contact_unavailable_reason_label'] }}</span>
+                                    @elseif(strlen($case->primary_contact) >= 10)
                                         {{ $case->primary_contact }}
                                     @else
                                         <span style="color:var(--burgundy); font-family:inherit; font-style:italic;">Not Available</span>

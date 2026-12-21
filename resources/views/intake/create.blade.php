@@ -167,8 +167,18 @@
 
                 <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-bottom: 14px;">
                     <div>
-                        <x-form-input name="cnic" :label="__('intake.cnic')" :mono="true" :hint="__('intake.cnic_hint')"
-                                      inputmode="numeric" pattern="[0-9]{13}" data-digits="13" :data-error="__('intake.cnic_hint')" />
+                        @php
+                            $reasons = \App\Models\Lookup::selectOptions('intake.unavailable_reason');
+                            $reasonPrompt = $reasons ? __('intake.select_reason') : __('intake.no_reasons');
+                        @endphp
+                        <div id="cnicNumberBox" @if(old('cnicUnknownChk')) hidden @endif>
+                            <x-form-input name="cnic" :label="__('intake.cnic')" :mono="true" :hint="__('intake.cnic_hint')"
+                                          inputmode="numeric" pattern="[0-9]{13}" data-digits="13" :data-error="__('intake.cnic_hint')" />
+                        </div>
+                        <div id="cnicReasonBox" @unless(old('cnicUnknownChk')) hidden @endunless>
+                            <x-form-select name="cnicUnavailableReason" :label="__('intake.cnic_reason')" required
+                                           :options="$reasons" :placeholder="$reasonPrompt" :data-error="$reasonPrompt" disabled />
+                        </div>
                         <label style="display:flex; align-items:center; gap:6px; margin-top:6px; cursor:pointer; font-size:11px; color:var(--ink-3);">
                             <input type="checkbox" name="cnicUnknownChk" id="cnicUnknownChk" style="accent-color:var(--forest); width:14px; height:14px;"
                                    value="1" @checked(old('cnicUnknownChk'))>
@@ -181,9 +191,15 @@
                         <input type="hidden" name="repeatClient" value="">
                     </div>
                     <div>
-                        <x-form-input name="primaryContact" :label="__('intake.primary_contact')" :mono="true" required
-                                      placeholder="03XXXXXXXXX" inputmode="numeric" pattern="[0-9]{11}" data-digits="11"
-                                      :data-error="__('intake.phone_hint')" />
+                        <div id="contactNumberBox" @if(old('contactUnknownChk')) hidden @endif>
+                            <x-form-input name="primaryContact" :label="__('intake.primary_contact')" :mono="true" required
+                                          placeholder="03XXXXXXXXX" inputmode="numeric" pattern="[0-9]{11}" data-digits="11"
+                                          :data-error="__('intake.phone_hint')" />
+                        </div>
+                        <div id="contactReasonBox" @unless(old('contactUnknownChk')) hidden @endunless>
+                            <x-form-select name="contactUnavailableReason" :label="__('intake.contact_reason')" required
+                                           :options="$reasons" :placeholder="$reasonPrompt" :data-error="$reasonPrompt" disabled />
+                        </div>
                         <label style="display:flex; align-items:center; gap:6px; margin-top:6px; cursor:pointer; font-size:11px; color:var(--ink-3);">
                             <input type="checkbox" name="contactUnknownChk" id="contactUnknownChk" style="accent-color:var(--forest); width:14px; height:14px;"
                                    value="1" @checked(old('contactUnknownChk'))>

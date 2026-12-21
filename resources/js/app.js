@@ -693,29 +693,36 @@ function jhInitIntakeWizard() {
     const pathwaySpecificMap = new Map(Object.entries(window._pathwaySpecificOptions || {}));
     const fields = form.elements;
     const numbers = [fields.cnic, fields.primaryContact, fields.alternativeContact, fields.age];
+    const profileFields = [...numbers, fields.cnicUnavailableReason, fields.contactUnavailableReason];
     const searchClient = document.getElementById('intake-cnic-search-btn');
 
     function syncAvailability() {
-        fields.cnic.disabled = fields.cnicUnknownChk.checked;
-        fields.primaryContact.disabled = fields.contactUnknownChk.checked;
+        for (const [key, number] of [['cnic', fields.cnic], ['contact', fields.primaryContact]]) {
+            const unavailable = fields[key + 'UnknownChk'].checked;
+            const reason = fields[key + 'UnavailableReason'];
+            document.getElementById(key + 'NumberBox').hidden = unavailable;
+            document.getElementById(key + 'ReasonBox').hidden = !unavailable;
+            number.disabled = unavailable;
+            reason.disabled = !unavailable;
+            if (unavailable) number.value = '';
+            else reason.value = '';
+        }
         fields.primaryContact.required = !fields.primaryContact.disabled;
         if (fields.cnic.disabled) {
-            fields.cnic.value = '';
             fields.repeatClient.value = '';
             document.getElementById('intake-repeat-status').textContent = '';
         }
-        if (fields.primaryContact.disabled) fields.primaryContact.value = '';
         searchClient.disabled = fields.cnic.disabled;
         numbers.forEach(field => field.dispatchEvent(new Event('change')));
     }
     fields.cnicUnknownChk.addEventListener('change', syncAvailability);
     fields.contactUnknownChk.addEventListener('change', syncAvailability);
 
-    function invalidNumber() {
+    function invalidProfileField() {
         // Number inputs also accept expressions such as 1e2, which are not integer strings.
         const age = fields.age;
         age.setCustomValidity(age.value && !/^(0|[1-9][0-9]{0,2})$/.test(age.value) ? age.dataset.error : '');
-        return numbers.find(field => !field.disabled && !field.validity.valid);
+        return profileFields.find(field => !field.disabled && !field.validity.valid);
     }
 
     function getVal(name) {
@@ -758,7 +765,7 @@ function jhInitIntakeWizard() {
             return true;
         }
         if (current === 3) {
-            if (invalidNumber()) return false;
+            if (invalidProfileField()) return false;
             return !!(getVal('fullName') && getVal('fatherHusbandName') && getVal('gender') && getVal('age')
                 && getVal('maritalStatus') && getVal('religion') && getVal('educationLevel')
                 && getVal('monthlyIncome') && getVal('disabilityStatus')
@@ -791,7 +798,7 @@ function jhInitIntakeWizard() {
         const hint = document.getElementById('intake-validation-hint');
         if (!hint) return;
         const ok = canContinue();
-        const invalid = step === 3 && invalidNumber();
+        const invalid = step === 3 && invalidProfileField();
         hint.textContent = ok ? '' : invalid?.dataset?.error || (step < 5 ? 'Complete required fields to continue' : 'Complete required fields to register');
         hint.style.display = ok ? 'none' : '';
     }
@@ -1023,7 +1030,7 @@ function jhInitIntakeWizard() {
     const nextBtn = document.getElementById('intake-next-btn');
     if (nextBtn) {
         nextBtn.addEventListener('click', () => {
-            const invalid = step === 3 && invalidNumber();
+            const invalid = step === 3 && invalidProfileField();
             if (invalid) invalid.reportValidity();
             else if (canContinue()) showStep(step + 1);
         });
@@ -1031,7 +1038,7 @@ function jhInitIntakeWizard() {
 
     // Validate before the loading overlay locks the form, including restored drafts.
     form.addEventListener('submit', e => {
-        const invalid = invalidNumber();
+        const invalid = invalidProfileField();
         if (invalid || step !== totalSteps || !canContinue()) {
             e.preventDefault();
             if (invalid && step >= 3) {
